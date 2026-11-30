@@ -88,6 +88,9 @@ struct TranscriptView: View {
                                 .background(row.id == highlighted
                                             ? Color.accentColor.opacity(0.12) : Color.clear)
                             }
+                            // VoiceOver : une ligne = un élément (locuteur, heure, texte).
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(row.id == highlighted ? .isSelected : [])
                             .id(row.id)
                         }
                     }
@@ -108,6 +111,8 @@ struct OutlineView: View {
     let transcript: [TranscriptSegment]
 
     @State private var expanded: Set<String> = []
+    /// Pastille de numéro de chapitre : suit la taille de texte (Dynamic Type).
+    @ScaledMetric(relativeTo: .caption) private var badgeSize: CGFloat = 22
 
     /// Segments de transcription dont le début tombe dans la plage du chapitre.
     private func transcriptFor(_ chapter: OutlineSegment) -> [TranscriptSegment] {
@@ -154,15 +159,15 @@ struct OutlineView: View {
             } label: {
                 HStack(alignment: .top, spacing: 12) {
                     Text("\(index + 1)")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(.caption.bold().monospacedDigit())
                         .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
+                        .frame(width: badgeSize, height: badgeSize)
                         .background(Color.accentColor, in: Circle())
                         .padding(.top, 1)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(seg.topic ?? "(sans titre)")
+                        Text(seg.topic ?? settings.t("untitled"))
                             .font(.body)
                             .fixedSize(horizontal: false, vertical: true)
                             .multilineTextAlignment(.leading)

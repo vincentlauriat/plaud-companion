@@ -27,9 +27,12 @@ struct RecordingRowView: View {
                         .font(.caption2)
                         .foregroundStyle(.green)
                         .help(settings.t("cached_help"))
+                        // La couleur seule ne suffit pas : VoiceOver annonce l'état.
+                        .accessibilityLabel(settings.t("cached_help"))
                 }
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
