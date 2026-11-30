@@ -85,6 +85,12 @@ Génère un véritable `.docx` (Office Open XML) **à la main**, car les API `NS
 
 ## Rendu Markdown (`MarkdownWebView.convert`)
 
+- Liens internes Plaud (depuis 2026-11, `download_link_map` a disparu de l'API) : `PlaudNoteLinks.forDisplay`
+  avant `convert` — `plaud://image` (carte de résumé, sans URL) → encart, `plaud://highlight-card` → `###`,
+  `plaud://source` → lien `plaud-source:<ms>` (pastille). `MarkdownWebView.Coordinator` (WKNavigationDelegate)
+  intercepte `plaud-source:` → `vm.transcriptJump` → onglet Transcription brute, `ScrollViewReader` sur
+  `start_time`. Liens http(s) → navigateur par défaut. Export Word et Notion : `PlaudNoteLinks.forExport`.
+
 Markdown → HTML (WKWebView, style Apple light/dark). Gère : titres `#`…`######`, listes `-`/`*`/`1.` (regroupées + imbriquées), **cases à cocher** `- [ ]`/`- [x]` (☐/☑), citations `>`, lignes détail Plaud `--`, séparateurs, **liens** `[..](..)` + URLs nues, **barré** `~~..~~`, gras/italique, **code inline + blocs** ```` ``` ````, **tableaux** GFM, et **images** `![..](..)` (chemins résolus en amont via `download_link_map`). Les URLs sont protégées par des jetons avant l'emphase pour ne pas être cassées.
 
 ## Synchro Notion (Plaud → Notion, unidirectionnelle)

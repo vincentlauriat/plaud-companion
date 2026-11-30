@@ -131,7 +131,9 @@ struct NotesView: View {
                         description: Text(settings.t("no_notes_desc"))
                     )
                 } else {
-                    MarkdownWebView(html: bodyHTML(md, section: s))
+                    MarkdownWebView(html: bodyHTML(md, section: s)) { ms in
+                        vm.transcriptJump = ms
+                    }
                 }
             } else if let err = vm.noteErrors[s.dataId] {
                 ContentUnavailableView {
@@ -162,8 +164,17 @@ struct NotesView: View {
                 html += "<h2 class=\"section-title\">\(title)</h2>\n"
             }
         }
-        html += MarkdownWebView.convert(markdown)
+        html += MarkdownWebView.convert(PlaudNoteLinks.forDisplay(markdown))
+            .replacingOccurrences(of: "<p>\(PlaudNoteLinks.cardToken)</p>", with: cardHTML)
+            .replacingOccurrences(of: PlaudNoteLinks.cardToken, with: cardHTML)
+            .replacingOccurrences(of: "href=\"\(PlaudNoteLinks.sourceScheme):",
+                                  with: "class=\"plaud-source\" title=\"\(settings.t("source_jump_help"))\" href=\"\(PlaudNoteLinks.sourceScheme):")
         return "<div class=\"section\">\(html)</div>"
+    }
+
+    /// Encart à la place d'une carte de résumé : l'API Plaud n'expose pas son image.
+    private var cardHTML: String {
+        "<div class=\"plaud-card\">🖼&nbsp;\(settings.t("summary_card_placeholder"))</div>"
     }
 
     // MARK: Export images
@@ -184,7 +195,7 @@ struct NotesView: View {
         let titled = recordingName.isEmpty ? label(s) : "\(recordingName) — \(label(s))"
         let base = sanitized(titled)
         await DocxExporter.export(
-            markdown: markdown,
+            markdown: PlaudNoteLinks.forExport(markdown),
             noteTitle: label(s),
             recordingName: recordingName,
             suggestedName: base.isEmpty ? "note" : base

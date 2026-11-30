@@ -5,6 +5,22 @@ import SwiftUI
 struct TranscriptView: View {
     @Environment(AppSettings.self) private var settings
     let segments: [TranscriptSegment]
+    /// Instant (ms) vers lequel défiler, posé par un clic sur un horodatage de note ; remis à nil une fois traité.
+    var jumpTo: Binding<Int?> = .constant(nil)
+    @State private var highlighted: Int?
+
+    /// Début du segment qui contient `ms` (le dernier qui commence avant ou à cet instant).
+    private func target(for ms: Int) -> Int? {
+        segments.compactMap(\.startTime).filter { $0 <= ms }.max()
+            ?? segments.compactMap(\.startTime).min()
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let ms = jumpTo.wrappedValue, let t = target(for: ms) else { return }
+        jumpTo.wrappedValue = nil
+        highlighted = t
+        withAnimation { proxy.scrollTo(t, anchor: .center) }
+    }
 
     private struct SpeakerBlock: Identifiable {
         let id = UUID()
@@ -43,6 +59,7 @@ struct TranscriptView: View {
                 description: Text(settings.t("no_transcript_desc"))
             )
         } else {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(speakerBlocks) { block in
@@ -69,11 +86,17 @@ struct TranscriptView: View {
                                 }
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 2)
+                                .background(highlighted != nil && seg.startTime == highlighted
+                                            ? Color.accentColor.opacity(0.12) : Color.clear)
+                                .id(seg.startTime ?? -1)
                             }
                         }
                     }
                 }
                 .padding(.bottom, 20)
+            }
+            .onAppear { scroll(proxy) }
+            .onChange(of: jumpTo.wrappedValue) { _, _ in scroll(proxy) }
             }
         }
     }

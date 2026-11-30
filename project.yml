@@ -142,6 +142,7 @@ targets:
     sources:
       - path: Tests/PlaudTests
       - path: PlaudApp/Services/TokenChecks.swift
+      - path: PlaudApp/Services/PlaudNoteLinks.swift
     settings:
       base:
         SWIFT_VERSION: "5.9"

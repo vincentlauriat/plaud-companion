@@ -1,5 +1,10 @@
 import SwiftUI
 import WebKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// WebView qui rend du HTML/Markdown avec un style Apple natif.
 /// Remplit son conteneur et gère son propre scroll.
@@ -10,6 +15,34 @@ import WebKit
 /// partagé entre les deux plateformes.
 struct MarkdownWebView {
     let html: String
+    /// Clic sur un horodatage `plaud-source:<ms>` (renvoi vers la transcription).
+    var onSourceTap: ((Int) -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    /// Intercepte les clics : horodatages → `onSourceTap`, liens web → navigateur par défaut
+    /// (au lieu de naviguer dans la vue de note).
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var parent: MarkdownWebView
+        init(_ parent: MarkdownWebView) { self.parent = parent }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            guard action.navigationType == .linkActivated, let url = action.request.url else {
+                decisionHandler(.allow); return
+            }
+            if let ms = PlaudNoteLinks.sourceMs(from: url) {
+                parent.onSourceTap?(ms)
+            } else if url.scheme == "http" || url.scheme == "https" {
+                #if os(macOS)
+                NSWorkspace.shared.open(url)
+                #else
+                UIApplication.shared.open(url)
+                #endif
+            }
+            decisionHandler(.cancel)
+        }
+    }
 
     // MARK: - Markdown → HTML
 
@@ -287,6 +320,31 @@ struct MarkdownWebView {
             box-shadow: 0 1px 4px rgba(0,0,0,0.12);
         }
         .gap { height: 6px; }
+        a.plaud-source {
+            display: inline-block;
+            font-size: 0.78em;
+            font-variant-numeric: tabular-nums;
+            padding: 0 0.45em;
+            margin-left: 0.2em;
+            border-radius: 0.7em;
+            background: rgba(0,113,227,0.10);
+            color: #0071e3;
+            text-decoration: none;
+            vertical-align: 0.1em;
+        }
+        a.plaud-source:hover { background: rgba(0,113,227,0.2); }
+        .plaud-card {
+            display: flex; align-items: center; gap: 0.6em;
+            margin: 0.4em 0 0.9em;
+            padding: 0.6em 0.8em;
+            border-radius: 8px;
+            border: 1px dashed rgba(128,128,128,0.45);
+            color: #8e8e93;
+            font-size: 0.9em;
+        }
+        @media (prefers-color-scheme: dark) {
+            a.plaud-source { background: rgba(10,132,255,0.18); color: #0a84ff; }
+        }
         li.task { list-style: none; margin-left: -1.2em; }
         li.task .cb { color: #0071e3; font-weight: 600; margin-right: 0.3em; }
         li.task.done { color: #8e8e93; }
@@ -358,12 +416,14 @@ extension MarkdownWebView: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
         wv.setValue(false, forKey: "drawsBackground")
         wv.allowsMagnification = false
         return wv
     }
 
     func updateNSView(_ wv: WKWebView, context: Context) {
+        context.coordinator.parent = self
         wv.loadHTMLString(wrapped(html), baseURL: nil)
     }
 }
@@ -372,6 +432,7 @@ extension MarkdownWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
         // Fond transparent pour épouser l'arrière-plan SwiftUI.
         wv.isOpaque = false
         wv.backgroundColor = .clear
@@ -380,6 +441,7 @@ extension MarkdownWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ wv: WKWebView, context: Context) {
+        context.coordinator.parent = self
         wv.loadHTMLString(wrapped(html), baseURL: nil)
     }
 }
