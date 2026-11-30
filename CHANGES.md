@@ -1,5 +1,34 @@
 # CHANGES
 
+## 2026-12-01 — Apple HIG design pass (branch feat/hig-design)
+
+### Changed
+- Notes (WKWebView CSS): iOS text uses `-apple-system-body` so it follows Dynamic Type (macOS keeps 13px);
+  hard-coded blues replaced by the user's accent color (`controlAccentColor` / `tintColor`, light + dark)
+  injected as `--accent`; `prefers-contrast: more` darkens secondary text and rules.
+- Recording refresh moved from the detail header to the toolbar (`Label` title + symbol, as HIG asks for
+  iPhone Duo vertical toolbars and overflow menus).
+- Accessibility: transcript row and list row are each one VoiceOver element; the "cached" icon has a label
+  (not color only); chapter badge scales with Dynamic Type (`@ScaledMetric`); "(sans titre)" localized.
+
+### Added
+- macOS menu "Recording": Refresh List ⌘R, Refresh Recording ⇧⌘R, Sync with Notion ⌥⌘S; tabs ⌘1–⌘4 in
+  View. Routed to the active window with `focusedSceneValue`.
+- iOS: pull to refresh on the meeting list; haptic feedback when a Notion sync ends (success / warning).
+
+### Fixed (review)
+- Notion sync report + haptic moved to the window (`ContentView`): a sync started from the menu in
+  People mode no longer loses its report. `vm.refreshAndAutoSync` shared by button, ⌘R and pull to refresh;
+  the auto-sync runs in its own task (no long spinner, not cancelled with the list). `refresh()` ignores
+  overlapping calls. Menu sync disabled while the list loads. High-contrast accent in notes.
+- App icon: layered `AppIcon.icon` (gradient fill #FFAE56→#FF7241, glass waveform SVG layer,
+  `squares: shared`), replaces `AppIcon.appiconset`.
+
+### Decisions
+- Deployment targets unchanged (iOS 17 / macOS 14). No custom `.glassEffect`: standard components get
+  Liquid Glass from the Xcode 27 SDK. Toolbar `visibilityPriority` (iOS 27) not used: at most 3 items, no overflow.
+- No row context menu / swipe actions: no per-row action exists yet that would justify one.
+
 ## 2026-11-30 — Release v1.3.1
 
 ### Changed
