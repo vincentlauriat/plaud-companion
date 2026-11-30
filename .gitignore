@@ -46,3 +46,6 @@ COMMANDS.md
 MEMORY.md
 PLAN.md
 TODOS.md
+
+# dmgbuild venv created by Scripts/release.sh
+.dmgbuild-venv/
