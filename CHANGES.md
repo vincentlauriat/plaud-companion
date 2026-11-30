@@ -1,5 +1,10 @@
 # CHANGES
 
+## 2026-11-26 — Plaud session reconnected
+
+### Fixed
+- Plaud tokens had expired (access 2026-10-21, refresh 2026-10-27, unused > 7 days). Reconnected via `mcp__plaud__login`; new access token valid until 2026-11-27 18:05, refresh token until 2026-12-03 18:05. `get_current_user` confirmed.
+
 ## 2026-10-20 — Analysis: in-app Plaud re-login
 
 ### Fixed
@@ -35,6 +40,10 @@
   checked; ASCII-only form encoding. Re-verified: both builds, harness (state filter, cancel frees
   the port, busy port → `listenFailed`), save test (0700/0600, no temp file left).
 - Open question for Plaud: token endpoint must accept a public client (empty secret in Basic auth).
+
+### Released / Process
+- PR #3 squash-merged into `main` (`8f989bd`). Gmail draft of the OAuth client request created
+  (recipient to fill by Vincent). README roadmap: in-app sign-in listed as pending the Plaud client.
 
 ## 2026-09-01 — Reconnexion Plaud (token expiré) + durée de vie des tokens documentée
 
