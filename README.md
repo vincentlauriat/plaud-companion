@@ -68,6 +68,7 @@ It is **read‑only** against Plaud (it never edits or deletes anything in your 
 | **Speakers tab** | Per‑speaker talk time, percentage, and number of interventions, with progress bars. |
 | **People view** | Switch the sidebar to **People** to browse a **directory of speakers** built from your meetings: pick a person to see every recording they took part in, then jump to its detail. The index fills in **progressively** as you open recordings, or all at once with **Index all**. |
 | **Always up to date** | Opening a recording revalidates it in the background; a per‑recording **Refresh** button and a **Clear cache** action force a re‑download (e.g. after renaming speakers in Plaud). |
+| **Connection health** | Plaud session end date in Settings and a sidebar banner 2 days before it expires; the Notion token is validated before it is saved, so a stray keystroke can't wipe it. |
 | **Notion sync** | One‑way **Plaud → Notion**, incremental (diff by content hash), works with a **database** *or* a **page**, auto‑fills table columns, pushes **every note in full** and **uploads images** as persistent Notion files. |
 | **Local cache** | Recordings and notes are cached under *Application Support* for instant reopening and offline reading. |
 | **Localization** | English 🇬🇧 · French 🇫🇷 · Chinese 🇨🇳, plus *follow system language*. |
@@ -148,6 +149,8 @@ open Plaud.xcodeproj
 
 # 3b. …or build from the command line
 xcodebuild -project Plaud.xcodeproj -scheme Plaud -configuration Debug build
+# unit tests (token validation, JWT expiry, session status)
+xcodebuild test -project Plaud.xcodeproj -scheme Plaud -destination 'platform=macOS,arch=arm64'
 ```
 
 The produced app bundle is **`Plaud Companion.app`** (the Xcode target/scheme is named `Plaud`).
@@ -168,6 +171,8 @@ Plaud Companion does **not** ask for your Plaud password. Instead it reuses the 
 
 > [!TIP]
 > If the list is empty and you see an authentication error, your token is missing or expired. Re‑run the MCP `login` step, then hit **Refresh** in the app.
+
+The Plaud session stays alive as long as the app is used at least once every **7 days** (sliding refresh token). **Settings → Plaud account** shows *Session valid until …*, and a banner appears in the sidebar **2 days** before it ends, so you can open the app or sign in again in time.
 
 ---
 
@@ -203,7 +208,7 @@ Push your Plaud notes into Notion and keep them up to date — **without re‑co
 1. Go to **[notion.so/my-integrations](https://www.notion.so/my-integrations)** → **New integration** → copy the **Internal Integration Secret** (the token).
 2. Open the Notion **database or page** you want to sync into → menu **•••** → **Connections** → add your integration. *(Without this step Notion returns a 404.)*
 3. Copy the **URL** of that database/page from your browser.
-4. In Plaud Companion: **Settings → Notion**, paste the **token** and the **URL** (the app extracts the ID itself — full URL or raw ID both work), then click **Test connection**.
+4. In Plaud Companion: **Settings → Notion**, paste the **URL** (the app extracts the ID itself — full URL or raw ID both work), then paste the **token** and click **Save**. The token is checked (`ntn_…` or `secret_…`) before it is stored in the Keychain, and the connection is tested right away. Typing in the field never overwrites the saved token until you click **Save**; **Remove** deletes it.
 5. Click **Sync** (in the recordings toolbar). Optionally enable **Sync after each refresh**.
 
 ### Database vs page
@@ -290,6 +295,7 @@ plaud-companion/
 - [x] **Browse recordings by person** (People directory from speaker diarization)
 - [x] Prebuilt signed `.dmg` on the Releases page
 - [x] **Automatic updates** (Sparkle 2, EdDSA-signed appcast) + Plaud account status in Settings
+- [x] **Connection health**: Notion token validated before saving, Plaud session expiry warning
 - [ ] **In‑app Plaud sign‑in** (OAuth PKCE) — implemented, enabled once Plaud issues a dedicated OAuth client
 - [ ] Cache raw transcription & outline (currently re‑fetched per open)
 - [ ] Built‑in audio player synced to transcript timestamps

@@ -9,6 +9,7 @@ enum BrowseMode: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
     @State private var vm = RecordingsViewModel()
     @State private var selectedId: String?
     @State private var browseMode: BrowseMode = .meetings
@@ -29,6 +30,7 @@ struct ContentView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             Divider()
+            sessionBanner
             switch browseMode {
             case .meetings:
                 RecordingListView(vm: vm, selectedId: $selectedId)
@@ -36,6 +38,36 @@ struct ContentView: View {
                 PeopleListView(vm: vm, selectedId: $selectedId)
             }
         }
+    }
+
+    /// Bannière discrète quand le refresh token Plaud arrive à échéance (< 2 jours) ou a expiré.
+    @ViewBuilder private var sessionBanner: some View {
+        let status = vm.plaudInfo?.sessionStatus
+        if status == .expiringSoon || status == .expired, let info = vm.plaudInfo {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status == .expired
+                     ? settings.t("plaud_session_banner_expired")
+                     : String(format: settings.t("plaud_session_banner"),
+                              info.refreshExpiresAt.map(Self.formatDate) ?? ""))
+                    .font(.callout.weight(.semibold))
+                Text(settings.t("plaud_session_banner_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background((status == .expired ? Color.red : Color.orange).opacity(0.15))
+            Divider()
+        }
+    }
+
+    private static func formatDate(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: AppLocale.identifier)
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df.string(from: date)
     }
 
     var body: some View {
@@ -61,7 +93,18 @@ struct ContentView: View {
             }
         }
         .task { await vm.loadRecordings() }
+        // La bannière dépend de l'heure : on relit l'échéance à chaque retour au premier plan
+        // et après un renouvellement manuel, pas seulement au chargement de la liste.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await vm.reloadPlaudInfo() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .plaudTokenDidChange)) { _ in
+            Task { await vm.reloadPlaudInfo() }
+        }
         #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await vm.reloadPlaudInfo() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .plaudDidLogin)) { _ in
             Task { await vm.loadRecordings(forceRefresh: true) }
         }

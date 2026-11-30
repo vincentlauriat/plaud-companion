@@ -40,6 +40,15 @@ struct PlaudTokenInfo: Sendable {
     let expiresAt: Date?
     let hasRefreshToken: Bool
     let isExpired: Bool
+    /// Échéance du refresh token (claim `exp` du JWT) : au-delà, seul un nouveau login rétablit la session.
+    let refreshExpiresAt: Date?
+
+    var sessionStatus: PlaudSessionStatus { .evaluate(refreshExpiresAt: refreshExpiresAt) }
+}
+
+extension Notification.Name {
+    /// Le token Plaud a été renouvelé hors du chargement de liste (bouton des Réglages).
+    static let plaudTokenDidChange = Notification.Name("PlaudTokenDidChange")
 }
 
 actor TokenStore {
@@ -109,7 +118,8 @@ actor TokenStore {
         return PlaudTokenInfo(
             expiresAt: tokens.expiresAt.map { Date(timeIntervalSince1970: $0 / 1000) },
             hasRefreshToken: tokens.refreshToken != nil,
-            isExpired: tokens.isExpired
+            isExpired: tokens.isExpired,
+            refreshExpiresAt: tokens.refreshToken.flatMap(JWTExpiry.expiry(of:))
         )
     }
 
