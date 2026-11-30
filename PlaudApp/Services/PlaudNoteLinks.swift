@@ -13,7 +13,11 @@ enum PlaudNoteLinks {
     /// Schéma des liens d'horodatage produits pour l'affichage, interceptés par `MarkdownWebView`.
     static let sourceScheme = "plaud-source"
 
-    private static let linkPattern = #"\[[^\]]*\]\(plaud://([a-z\-]+)\?([^)\s]*)\)"#
+    // La requête peut contenir des parenthèses non encodées (`encodeURIComponent` laisse `( )`),
+    // d'où un niveau de parenthèses équilibrées autorisé.
+    private static let linkPattern = #"\[[^\]]*\]\(plaud://([a-z\-]+)\?((?:[^()\s]|\([^()\s]*\))*)\)"#
+    /// Reste d'une ligne de liste vidée de son contenu (`-`, `1.`, `- [ ]`).
+    private static let bareListMarker = #"^\s*([-*+]|\d+\.)(\s+\[[ xX]\])?\s*$"#
 
     /// Markdown pour l'affichage : carte → jeton d'encart, intitulé → `###`, source → lien `[mm:ss](plaud-source:ms)`.
     static func forDisplay(_ markdown: String) -> String {
@@ -69,6 +73,8 @@ enum PlaudNoteLinks {
             guard !matches.isEmpty else { lines.append(line); continue }
             var text = line
             var blockLines: [String] = []
+            // Dans une ligne de tableau, un bloc couperait le tableau : on retire le lien sur place.
+            let inTable = line.trimmingCharacters(in: .whitespaces).hasPrefix("|")
             for m in matches.reversed() {
                 let kind = ns.substring(with: m.range(at: 1))
                 let query = ns.substring(with: m.range(at: 2))
@@ -76,13 +82,16 @@ enum PlaudNoteLinks {
                 switch map(kind, query) {
                 case .remove: replacement = ""
                 case .inline(let s): replacement = s
-                case .line(let s): replacement = ""; blockLines.insert(s, at: 0)
+                case .line(let s):
+                    replacement = ""
+                    if !inTable { blockLines.insert(s, at: 0) }
                 }
                 text = (text as NSString).replacingCharacters(in: m.range, with: replacement)
             }
             // Un lien retiré laisse souvent un espace final (« texte [](…) ») : on le nettoie.
             while text.hasSuffix(" ") { text.removeLast() }
             let isEmpty = text.trimmingCharacters(in: .whitespaces).isEmpty
+                || text.range(of: bareListMarker, options: .regularExpression) != nil
             if !blockLines.isEmpty {
                 // Bloc séparé par des lignes vides pour que le Markdown le traite comme tel.
                 for b in blockLines { lines.append(contentsOf: [b, ""]) }

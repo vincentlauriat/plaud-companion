@@ -57,4 +57,22 @@ final class PlaudNoteLinksTests: XCTestCase {
         XCTAssertEqual(PlaudNoteLinks.timecode(133_040), "02:13")
         XCTAssertEqual(PlaudNoteLinks.timecode(3_778_610), "1:02:58")
     }
+
+    func testParenthesesInQueryStayInsideTheLink() {
+        let md = "[](plaud://highlight-card?title=Points%20cl%C3%A9s%20(Q4)&detail=Budget%20(hors%20taxes))\nSuite"
+        XCTAssertEqual(PlaudNoteLinks.forDisplay(md), "### Points clés (Q4)\n\nSuite")
+        XCTAssertEqual(PlaudNoteLinks.forExport(md), "### Points clés (Q4)\n\nSuite")
+    }
+
+    func testBlockLinkInTableRowDoesNotBreakTheTable() {
+        let md = "| A | B |\n|---|---|\n| x [](plaud://image?type=summaryCard&id=c1) | y |\n| z | w |"
+        let out = PlaudNoteLinks.forDisplay(md)
+        XCTAssertEqual(out, "| A | B |\n|---|---|\n| x  | y |\n| z | w |")
+    }
+
+    func testListItemWithOnlyALinkLeavesNoStrayMarker() {
+        XCTAssertEqual(PlaudNoteLinks.forDisplay("- [](plaud://image?type=summaryCard&id=c1)\n- suite"),
+                       "\(PlaudNoteLinks.cardToken)\n\n- suite")
+        XCTAssertEqual(PlaudNoteLinks.forExport("- [ ] [](plaud://source?start_time=1000)\nfin"), "fin")
+    }
 }

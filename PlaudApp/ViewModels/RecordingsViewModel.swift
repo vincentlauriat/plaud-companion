@@ -156,6 +156,7 @@ final class RecordingsViewModel {
     func selectRecording(_ rec: Recording) async {
         guard rec.id != selectedRecording?.id else { return }
         selectedRecording = rec
+        transcriptJump = nil
         notes = []
         noteContents = [:]
         noteErrors = [:]
@@ -180,6 +181,7 @@ final class RecordingsViewModel {
     func refreshCurrentRecording() async {
         guard let rec = selectedRecording else { return }
         await PlaudCache.shared.clearNotes(id: rec.id)
+        transcriptJump = nil
         noteContents = [:]
         noteErrors = [:]
         loadingNoteIds = []

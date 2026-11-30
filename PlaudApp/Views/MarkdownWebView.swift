@@ -33,7 +33,7 @@ struct MarkdownWebView {
             }
             if let ms = PlaudNoteLinks.sourceMs(from: url) {
                 parent.onSourceTap?(ms)
-            } else if url.scheme == "http" || url.scheme == "https" {
+            } else if url.scheme != nil, url.scheme != "about" {
                 #if os(macOS)
                 NSWorkspace.shared.open(url)
                 #else
