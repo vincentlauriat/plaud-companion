@@ -4,7 +4,7 @@ This project ships a signed & **notarized** `.dmg` so users can open it without
 Gatekeeper warnings. The whole pipeline lives in [`Scripts/release.sh`](Scripts/release.sh):
 
 ```
-build (Release) → codesign (Developer ID + Hardened Runtime) → DMG (Finder layout)
+build (Release) → codesign (Developer ID + Hardened Runtime) → DMG (Finder layout via dmgbuild)
    → notarize (Apple) → staple → ready to publish
 ```
 

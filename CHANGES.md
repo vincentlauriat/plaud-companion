@@ -1,5 +1,13 @@
 # CHANGES
 
+## 2026-11-30 — Release v1.3.0
+
+### Changed
+- `Scripts/release.sh` builds the DMG layout with `dmgbuild` (hash-pinned venv, `Scripts/dmg-settings.py`,
+  same setup as ClaudeCockpit) instead of the Finder AppleScript.
+- Version 1.3.0, build 45. Notarization `Accepted` (submission 36f4e0ea), stapled, `spctl` accepted
+  (Notarized Developer ID), `codesign --deep --strict` OK. Sparkle-signed, `appcast.xml` updated.
+
 ## 2026-11-30 — Connection reliability
 
 ### Fixed
