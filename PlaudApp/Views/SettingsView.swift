@@ -10,6 +10,9 @@ struct SettingsView: View {
     @State private var plaudMessage: String?
     @State private var loggingIn = false
     @State private var loginTask: Task<Void, Never>?
+    // Brouillon du jeton Notion : rien n'est écrit dans le trousseau avant « Enregistrer ».
+    @State private var notionDraft = ""
+    @State private var notionTokenError: String?
     #if os(iOS)
     @State private var tokenInput = ""
     @State private var tokenPresent = false
@@ -96,7 +99,7 @@ struct SettingsView: View {
             }
 
             Section(settings.t("settings_notion")) {
-                SecureField(settings.t("notion_token"), text: $settings.notionToken)
+                notionTokenRows
                 TextField(settings.t("notion_database"), text: $settings.notionDatabaseID)
                 Toggle(settings.t("notion_autosync"), isOn: $settings.notionAutoSync)
 
@@ -105,6 +108,7 @@ struct SettingsView: View {
                         Task { await testConnection() }
                     }
                     .disabled(!settings.notionConfigured || testing)
+                    .help(settings.t("notion_test_help"))
                     if testing { ProgressView().scaleEffect(0.6) }
                     if let testResult {
                         Text(testResult).font(.callout).foregroundStyle(.secondary)
@@ -160,6 +164,11 @@ struct SettingsView: View {
             Circle().fill(plaudStatusColor).frame(width: 9, height: 9)
             Text(plaudStatusText).font(.callout)
         }
+        if let session = plaudInfo?.refreshExpiresAt {
+            Text("\(settings.t("plaud_session_valid_until")) \(formatDate(session))")
+                .font(.caption)
+                .foregroundStyle(sessionColor)
+        }
         if let expiry = plaudInfo?.expiresAt, plaudInfo?.isExpired == false {
             Text("\(settings.t("plaud_token_valid_until")) \(formatDate(expiry))")
                 .font(.caption)
@@ -174,6 +183,14 @@ struct SettingsView: View {
             if let plaudMessage {
                 Text(plaudMessage).font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var sessionColor: Color {
+        switch plaudInfo?.sessionStatus {
+        case .expiringSoon: return .orange
+        case .expired: return .red
+        default: return .secondary
         }
     }
 
@@ -242,6 +259,52 @@ struct SettingsView: View {
         }
     }
     #endif
+
+    // MARK: Notion
+
+    @ViewBuilder
+    private var notionTokenRows: some View {
+        if !settings.notionToken.isEmpty {
+            HStack {
+                Text("\(settings.t("notion_token_saved")) \(NotionTokenValidator.hint(for: settings.notionToken))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(settings.t("notion_token_remove"), role: .destructive) {
+                    settings.notionToken = ""
+                    notionDraft = ""
+                    notionTokenError = nil
+                    testResult = nil
+                }
+            }
+        }
+        HStack {
+            SecureField(settings.t(settings.notionToken.isEmpty ? "notion_token" : "notion_token_replace"),
+                        text: $notionDraft)
+                .onSubmit { Task { await saveNotionToken() } }
+            Button(settings.t("notion_token_save")) {
+                Task { await saveNotionToken() }
+            }
+            .disabled(notionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        if let notionTokenError {
+            Text(notionTokenError).font(.caption).foregroundStyle(.red)
+        }
+    }
+
+    private func saveNotionToken() async {
+        switch NotionTokenValidator.validate(notionDraft) {
+        case .empty:
+            return
+        case .invalid:
+            notionTokenError = settings.t("notion_token_invalid")
+        case .valid(let token):
+            notionTokenError = nil
+            settings.notionToken = token
+            notionDraft = ""
+            if settings.notionConfigured { await testConnection() }
+        }
+    }
 
     private func testConnection() async {
         testing = true

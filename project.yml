@@ -18,6 +18,10 @@ schemes:
         Plaud: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - PlaudTests
   PlaudiOS:
     build:
       targets:
@@ -127,3 +131,20 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+
+  # ---------------------------------------------------------------------------
+  # Tests unitaires (macOS, sans app hôte) : uniquement les fonctions pures.
+  # ---------------------------------------------------------------------------
+  PlaudTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tests/PlaudTests
+      - path: PlaudApp/Services/TokenChecks.swift
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        PRODUCT_BUNDLE_IDENTIFIER: fr.vincentlauriat.PlaudTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO

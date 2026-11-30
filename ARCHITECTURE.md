@@ -48,6 +48,10 @@ Source de vérité technique du projet Plaud.
 - Refresh si `expires_at − now < 60 s` : POST `…/oauth/third-party/access-token/refresh`.
 - Réécrit le token dans le même fichier (compat MCP), dossier 0700 / fichier 0600 (recréé si le MCP l'a supprimé).
 - Si un refresh échoue, relit le fichier avant d'abandonner : le MCP ou un login a pu y écrire des tokens neufs.
+- Échéance de session : `PlaudTokenInfo.refreshExpiresAt` = claim `exp` du refresh token (JWT, décodé sans
+  vérification de signature, `JWTExpiry` dans `TokenChecks.swift`). `PlaudSessionStatus` : `ok`, `expiringSoon`
+  (< 2 jours), `expired`, `unknown` (pas de JWT). Affiché dans Réglages → Compte Plaud et, à `expiringSoon` /
+  `expired`, en bannière de la barre latérale (`ContentView.sessionBanner`, relu après chaque chargement de liste).
 
 ## Connexion intégrée (PlaudOAuth, macOS)
 
@@ -103,6 +107,9 @@ NotionSyncService ──┬─ état: notion-sync.json (recordingID → {pageID,
 - **Contenu poussé** : titre + ligne de métadonnées + **toutes les notes** (résumé, points à retenir, notes par template). Le contenu distant (`consumer_note`/`high_light`) est téléchargé depuis `data_link` au moment de la sync (`RecordingsViewModel.rawNoteMarkdown` → `NotionSyncService.ResolvedNote`). La sync re-fetch un **détail frais** par enregistrement (liens S3 valides), repli sur cache si réseau KO.
 - **Images** : `NotionSyncService.buildBlocks` téléverse les images **référencées** dans le corps (chemin → URL S3 via `download_link_map` → `NotionAPI.uploadFile`), dédoublonnage par URL, puis `MarkdownToNotion.blocks(from:imageUploads:)` insère des blocs `image` de type `file_upload`. **File upload Notion** en 2 temps : `POST /file_uploads` (`{filename, content_type}` → `{id, upload_url}`) puis envoi `multipart/form-data` (champ `file`, ≤ 20 Mo). Images **persistantes** (pas de lien S3 qui expire).
 - **Hash stable** : le `contentHash` est calculé sur le Markdown **brut** (chemins d'images relatifs, contenu inline), **pas** sur les URLs S3 volatiles → pas de re-sync en boucle. Les images ne sont téléversées que lors d'un **create/update** réel (jamais sur un `skip`).
+- **Jeton d'intégration** : le champ des Réglages est un brouillon local ; rien n'est écrit dans le trousseau
+  avant « Enregistrer ». `NotionTokenValidator` (préfixe `ntn_`/`secret_`, ≥ 40 caractères, sans espace) refuse
+  le reste, puis le test de connexion part tout seul. Seuls les 4 derniers caractères sont affichés.
 - **Mapping colonnes** : titre toujours rempli. Si la cible est une **database**, `resolveTarget` lit le schéma (`NotionTarget.properties`) et `notionProperties` remplit défensivement : **Date** → date, **Number** « durée/duration/length » → minutes, **texte** « …plaud… » → identifiant Plaud. Colonnes absentes ignorées. La signature des colonnes mappables entre dans le hash.
 - **Auth** : token d'intégration en **Keychain** (`Keychain.swift`, `account: notion-token`), jamais loggé. `databaseID` + `autoSync` en `UserDefaults` via `AppSettings`.
 - **Markdown → blocs** (`MarkdownToNotion`) : headings `#`…`######` (plafonnés à `heading_3`), **cases à cocher** `- [ ]`/`- [x]` → blocs **`to_do`** natifs (état coché), listes (`-`/`*`/`1.`), citations (`>`), images (`file_upload`), paragraphes ; rich_text découpé à 2000 caractères.
@@ -119,6 +126,8 @@ NotionSyncService ──┬─ état: notion-sync.json (recordingID → {pageID,
 
 - Génération projet : `xcodegen generate` (régénérer après tout ajout de fichier source).
 - Build : `xcodebuild -project Plaud.xcodeproj -scheme Plaud -configuration Debug build`.
+- Tests : cible `PlaudTests` (macOS, sans app hôte), compile uniquement `Tests/PlaudTests/` et
+  `PlaudApp/Services/TokenChecks.swift` (fonctions pures). `xcodebuild test … -scheme Plaud -destination 'platform=macOS,arch=arm64'`.
 - Sandbox désactivé via `PlaudApp/Plaud.entitlements` (lecture du token hors conteneur).
 
 ## Nom & icône

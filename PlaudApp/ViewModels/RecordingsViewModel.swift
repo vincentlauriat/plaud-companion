@@ -20,6 +20,8 @@ final class RecordingsViewModel {
     var polishedSegments: [TranscriptSegment] = []
     var outlineSegments: [OutlineSegment] = []
     var errorMessage: String?
+    /// État du token Plaud, relu après chaque chargement de liste (bannière d'échéance).
+    var plaudInfo: PlaudTokenInfo?
     var cachedIds: Set<String> = []
 
     // MARK: Index des personnes (interlocuteurs)
@@ -124,6 +126,8 @@ final class RecordingsViewModel {
         } catch {
             if recordings.isEmpty { errorMessage = error.localizedDescription }
         }
+        // Après l'appel réseau : un refresh éventuel a pu repousser l'échéance.
+        plaudInfo = await TokenStore.shared.tokenInfo()
         isLoadingList = false
     }
 

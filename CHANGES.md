@@ -1,5 +1,21 @@
 # CHANGES
 
+## 2026-11-30 — Connection reliability
+
+### Fixed
+- Notion token field wrote to the Keychain on every keystroke (`AppSettings.notionToken` `didSet` bound to the
+  `SecureField`): two stray keys replaced the token and Notion answered 401. The field is now a local draft,
+  saved only on **Save** / Enter, after `NotionTokenValidator` checks it; the connection test runs right after.
+  Saved token shown as its last 4 characters; separate **Remove** button.
+
+### Added
+- Plaud session expiry: `refreshExpiresAt` read from the refresh token JWT `exp`; Settings shows
+  "Session valid until …" (orange < 2 days, red expired); sidebar banner 2 days before the end.
+- `PlaudTests` unit target (13 tests): token validator, JWT expiry decoding, session status.
+  The 2-character regression test fails when the length rule is removed (checked).
+
+### Decisions
+- No local notification at D-1: it would need a notification permission prompt; the banner is enough.
 ## 2026-11-26 — Plaud session reconnected
 
 ### Fixed
