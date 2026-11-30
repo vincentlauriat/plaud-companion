@@ -93,6 +93,12 @@ struct RecordingDetailView: View {
             if type == 1 { Task { await vm.loadPolishedTranscript() } }
             else if type == 0 { Task { await vm.loadTranscript() } }
         }
+        // Clic sur un horodatage dans une note → transcription brute, au bon passage.
+        .onChange(of: vm.transcriptJump) { _, ms in
+            guard ms != nil else { return }
+            transcriptType = 0
+            selectedTab = 2
+        }
         .onChange(of: vm.selectedRecording?.id) { _, _ in
             selectedTab = 0
             transcriptType = 0
@@ -124,7 +130,7 @@ struct RecordingDetailView: View {
                 } else {
                     switch transcriptType {
                     case 0:
-                        TranscriptView(segments: vm.transcriptSegments)
+                        TranscriptView(segments: vm.transcriptSegments, jumpTo: $vm.transcriptJump)
                     case 1:
                         TranscriptView(segments: vm.polishedSegments)
                     case 2:

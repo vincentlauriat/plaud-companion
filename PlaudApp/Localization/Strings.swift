@@ -118,6 +118,8 @@ enum Strings {
             // Notion
             "settings_notion": "Synchronisation Notion",
             "notion_token": "Token d'intégration",
+            "summary_card_placeholder": "Carte de résumé — visible uniquement dans l'app Plaud",
+            "source_jump_help": "Ouvrir ce passage de la transcription",
             "plaud_session_expired_on": "Session expirée le",
             "notion_token_remove_confirm": "Supprimer le token Notion enregistré ?",
             "notion_token_saved": "Token enregistré",
@@ -260,6 +262,8 @@ enum Strings {
             // Notion
             "settings_notion": "Notion sync",
             "notion_token": "Integration token",
+            "summary_card_placeholder": "Summary card — only visible in the Plaud app",
+            "source_jump_help": "Open this passage of the transcript",
             "plaud_session_expired_on": "Session expired on",
             "notion_token_remove_confirm": "Remove the saved Notion token?",
             "notion_token_saved": "Token saved",
@@ -402,6 +406,8 @@ enum Strings {
             // Notion
             "settings_notion": "Notion 同步",
             "notion_token": "集成令牌",
+            "summary_card_placeholder": "摘要卡片——仅在 Plaud 应用中可见",
+            "source_jump_help": "打开转写中的这一段",
             "plaud_session_expired_on": "会话已于以下时间过期",
             "notion_token_remove_confirm": "删除已保存的 Notion 令牌？",
             "notion_token_saved": "已保存令牌",

@@ -5,34 +5,50 @@ import SwiftUI
 struct TranscriptView: View {
     @Environment(AppSettings.self) private var settings
     let segments: [TranscriptSegment]
+    /// Instant (ms) vers lequel défiler, posé par un clic sur un horodatage de note ; remis à nil une fois traité.
+    var jumpTo: Binding<Int?> = .constant(nil)
+    @State private var highlighted: Int?
 
-    private struct SpeakerBlock: Identifiable {
-        let id = UUID()
-        let speaker: String
-        let segments: [TranscriptSegment]
+    /// Une ligne par segment, à plat : chaque ligne est un élément direct du `LazyVStack`,
+    /// donc atteignable par `scrollTo` même hors écran. L'id est l'index du segment (stable).
+    private struct Row: Identifiable {
+        let id: Int
+        let segment: TranscriptSegment
+        let speakerHeader: String?   // nom affiché quand le locuteur change
     }
 
-    private var speakerBlocks: [SpeakerBlock] {
-        var blocks: [SpeakerBlock] = []
-        var currentSpeaker: String? = nil
-        var currentSegs: [TranscriptSegment] = []
-
-        for seg in segments {
+    private var rows: [Row] {
+        var out: [Row] = []
+        var previous: String? = nil
+        for (i, seg) in segments.enumerated() {
             let sp = seg.speaker ?? ""
-            if sp != currentSpeaker {
-                if !currentSegs.isEmpty {
-                    blocks.append(SpeakerBlock(speaker: currentSpeaker ?? "", segments: currentSegs))
-                }
-                currentSpeaker = sp
-                currentSegs = [seg]
-            } else {
-                currentSegs.append(seg)
-            }
+            let header = (i == 0 || sp != previous) && !sp.isEmpty ? sp : nil
+            out.append(Row(id: i, segment: seg, speakerHeader: header))
+            previous = sp
         }
-        if !currentSegs.isEmpty {
-            blocks.append(SpeakerBlock(speaker: currentSpeaker ?? "", segments: currentSegs))
+        return out
+    }
+
+    /// Index du segment qui contient `ms` : le dernier qui commence avant ou à cet instant.
+    private func targetIndex(for ms: Int) -> Int? {
+        var best: (index: Int, start: Int)? = nil
+        for (i, seg) in segments.enumerated() {
+            guard let st = seg.startTime, st <= ms else { continue }
+            if best == nil || st > best!.start { best = (i, st) }
         }
-        return blocks
+        return best?.index ?? (segments.isEmpty ? nil : 0)
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let ms = jumpTo.wrappedValue else { return }
+        jumpTo.wrappedValue = nil
+        guard let index = targetIndex(for: ms) else { return }
+        highlighted = index
+        // Différé : au premier affichage la pile paresseuse n'est pas encore disposée.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            withAnimation { proxy.scrollTo(index, anchor: .center) }
+        }
     }
 
     var body: some View {
@@ -42,38 +58,43 @@ struct TranscriptView: View {
                 systemImage: "waveform",
                 description: Text(settings.t("no_transcript_desc"))
             )
+            .onAppear { jumpTo.wrappedValue = nil }
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(speakerBlocks) { block in
-                        VStack(alignment: .leading, spacing: 4) {
-                            if !block.speaker.isEmpty {
-                                Text(block.speaker)
-                                    .font(.caption.bold())
-                                    .foregroundStyle(Color.accentColor)
-                                    .padding(.top, 14)
-                                    .padding(.horizontal, 20)
-                            }
-
-                            ForEach(Array(block.segments.enumerated()), id: \.offset) { _, seg in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in
+                            VStack(alignment: .leading, spacing: 4) {
+                                if let header = row.speakerHeader {
+                                    Text(header)
+                                        .font(.caption.bold())
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.top, 14)
+                                        .padding(.horizontal, 20)
+                                }
                                 HStack(alignment: .top, spacing: 12) {
-                                    Text(seg.timestampFormatted)
+                                    Text(row.segment.timestampFormatted)
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(.tertiary)
                                         .frame(minWidth: 38, alignment: .trailing)
                                         .padding(.top, 2)
-                                    Text(seg.content ?? "")
+                                    Text(row.segment.content ?? "")
                                         .font(.body)
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 2)
+                                .background(row.id == highlighted
+                                            ? Color.accentColor.opacity(0.12) : Color.clear)
                             }
+                            .id(row.id)
                         }
                     }
+                    .padding(.bottom, 20)
                 }
-                .padding(.bottom, 20)
+                .onAppear { scroll(proxy) }
+                .onChange(of: jumpTo.wrappedValue) { _, _ in scroll(proxy) }
             }
         }
     }

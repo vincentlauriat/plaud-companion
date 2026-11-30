@@ -22,6 +22,8 @@ final class RecordingsViewModel {
     var errorMessage: String?
     /// État du token Plaud, relu après chaque chargement de liste (bannière d'échéance).
     var plaudInfo: PlaudTokenInfo?
+    /// Horodatage (ms) demandé depuis une note : l'onglet Transcription s'ouvre et défile jusque-là.
+    var transcriptJump: Int?
     var cachedIds: Set<String> = []
 
     // MARK: Index des personnes (interlocuteurs)
@@ -154,6 +156,7 @@ final class RecordingsViewModel {
     func selectRecording(_ rec: Recording) async {
         guard rec.id != selectedRecording?.id else { return }
         selectedRecording = rec
+        transcriptJump = nil
         notes = []
         noteContents = [:]
         noteErrors = [:]
@@ -178,6 +181,7 @@ final class RecordingsViewModel {
     func refreshCurrentRecording() async {
         guard let rec = selectedRecording else { return }
         await PlaudCache.shared.clearNotes(id: rec.id)
+        transcriptJump = nil
         noteContents = [:]
         noteErrors = [:]
         loadingNoteIds = []
@@ -337,7 +341,8 @@ final class RecordingsViewModel {
 
             var resolved: [NotionSyncService.ResolvedNote] = []
             for note in noteList {
-                let markdown = await rawNoteMarkdown(note)
+                // Les liens internes plaud:// n'ont pas de sens dans Notion.
+                let markdown = PlaudNoteLinks.forExport(await rawNoteMarkdown(note))
                 resolved.append(.init(
                     title: note.displayTitle,
                     markdown: markdown,

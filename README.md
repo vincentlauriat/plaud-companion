@@ -63,6 +63,7 @@ It is **read‑only** against Plaud (it never edits or deletes anything in your 
 | **Recordings list** | Paginated load of every recording, grouped into *Today / This week / Earlier*, with live search and a cache indicator. |
 | **Summary tab** | The Plaud AI summary, rendered as clean HTML (headings, lists, quotes, code, **images**). |
 | **AI Notes tab** | **All** note types (summary, key points, every template note) via a **dropdown**, with rich Markdown — headings, **task checkboxes**, links, code, tables — and **inline images** you can save to disk. Export any note to **Word (.docx)** with its layout and images. |
+| **Timestamps in notes** | Plaud's source references in a note become clickable timestamps that open the transcript at that passage. Summary cards (rendered only by the Plaud app, not exposed by its API) show as a placeholder. |
 | **Transcription tab** | Three views: **Raw** (with timestamps & speakers), **Polished** (Plaud's cleaned‑up version), and **Outline** (chapters). |
 | **Interactive outline** | Click a chapter → it expands and shows the raw transcript segments that fall within its time range. |
 | **Speakers tab** | Per‑speaker talk time, percentage, and number of interventions, with progress bars. |

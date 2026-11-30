@@ -1,5 +1,22 @@
 # CHANGES
 
+## 2026-11-30 — Plaud note links (images no longer visible)
+
+### Fixed
+- Notes showed no images: since November 2026 the Plaud API no longer returns `download_link_map`
+  (0 of 503 cached notes, 0 of the 40 latest). Notes now embed internal links instead:
+  `[](plaud://image?type=summaryCard&id=…)` (summary card, no URL exposed by the public API or the MCP),
+  `[](plaud://highlight-card?title=…)` and `[](plaud://source?…&start_time=…)`.
+- New `PlaudNoteLinks` (pure, tested): for display, a summary card becomes a placeholder box ("only visible
+  in the Plaud app"), a highlight card becomes a `###` heading, a source becomes a clickable timestamp chip
+  that opens the raw transcript at that passage (scrolled and highlighted). For Word export and Notion
+  sync the links are stripped (headings kept): Notion pages are updated once, since their content hash changes.
+- Web links in notes now open in the default browser instead of inside the note view.
+- Review follow-ups: transcript rows are a flat lazy list with stable ids so the jump reaches any passage
+  (deferred scroll); pending jump cleared on recording change; balanced parentheses allowed in link queries;
+  card/heading links in table rows removed inline; no stray list marker left; non-web schemes (mailto…)
+  handed to the system. 23 tests.
+
 ## 2026-11-30 — Release v1.3.0
 
 ### Changed
