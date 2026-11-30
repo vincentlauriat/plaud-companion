@@ -1,5 +1,11 @@
 # CHANGES
 
+## 2026-11-30 — Release v1.3.1
+
+### Changed
+- Version 1.3.1, build 48 (Plaud note links, PR #10). Notarization `Accepted`, stapled, `spctl` accepted
+  (Notarized Developer ID), `codesign --deep --strict` OK, DMG layout present. Sparkle-signed, appcast updated.
+
 ## 2026-11-30 — Plaud note links (images no longer visible)
 
 ### Fixed
