@@ -1,5 +1,10 @@
 # CHANGES
 
+## 2026-11-26 — Plaud session reconnected
+
+### Fixed
+- Plaud tokens had expired (access 2026-10-21, refresh 2026-10-27, unused > 7 days). Reconnected via `mcp__plaud__login`; new access token valid until 2026-11-27 18:05, refresh token until 2026-12-03 18:05. `get_current_user` confirmed.
+
 ## 2026-10-20 — Analysis: in-app Plaud re-login
 
 ### Fixed
