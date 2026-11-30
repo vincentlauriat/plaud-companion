@@ -92,6 +92,7 @@ struct ContentView: View {
                 EmptySelectionView()
             }
         }
+        .focusedSceneValue(\.recordingsVM, vm)
         .task { await vm.loadRecordings() }
         // La bannière dépend de l'heure : on relit l'échéance à chaque retour au premier plan
         // et après un renouvellement manuel, pas seulement au chargement de la liste.

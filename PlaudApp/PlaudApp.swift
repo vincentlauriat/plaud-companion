@@ -39,6 +39,7 @@ struct PlaudApp: App {
                     updaterController.checkForUpdates(nil)
                 }
             }
+            RecordingCommands(settings: settings)
         }
         #endif
 
@@ -52,3 +53,55 @@ struct PlaudApp: App {
         #endif
     }
 }
+
+#if os(macOS)
+/// Menu « Enregistrement » et onglets dans « Présentation », avec raccourcis clavier.
+/// Les actions visent la fenêtre active via `focusedSceneValue` (une fenêtre = un view model).
+struct RecordingCommands: Commands {
+    let settings: AppSettings
+    @FocusedValue(\.recordingsVM) private var vm
+    @FocusedValue(\.detailTab) private var tab
+
+    var body: some Commands {
+        CommandMenu(settings.t("menu_recording")) {
+            Button(settings.t("refresh_list")) {
+                guard let vm else { return }
+                Task {
+                    await vm.refresh()
+                    if settings.notionAutoSync && settings.notionConfigured {
+                        await vm.syncToNotion(settings: settings)
+                    }
+                }
+            }
+            .keyboardShortcut("r")
+            .disabled(vm == nil || vm?.isLoadingList == true)
+
+            Button(settings.t("refresh_recording")) {
+                guard let vm else { return }
+                Task { await vm.refreshCurrentRecording() }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(vm?.selectedRecording == nil || vm?.isLoadingDetail == true)
+
+            if settings.notionConfigured {
+                Divider()
+                Button(settings.t("sync_notion_cmd")) {
+                    guard let vm else { return }
+                    Task { await vm.syncToNotion(settings: settings) }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(vm == nil || vm?.isSyncing == true)
+            }
+        }
+        CommandGroup(before: .toolbar) {
+            let tabs = ["tab_summary", "tab_notes", "tab_transcription", "tab_speakers"]
+            ForEach(tabs.indices, id: \.self) { i in
+                Button(settings.t(tabs[i])) { tab?.wrappedValue = i }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                    .disabled(tab == nil)
+            }
+            Divider()
+        }
+    }
+}
+#endif

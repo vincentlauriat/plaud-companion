@@ -28,19 +28,9 @@ struct RecordingDetailView: View {
                         .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button {
-                        Task { await vm.refreshCurrentRecording() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(vm.isLoadingDetail)
-                    .help(settings.t("refresh_recording_help"))
-                    .accessibilityLabel(settings.t("refresh_recording_help"))
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
             }
@@ -82,6 +72,21 @@ struct RecordingDetailView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Action de la vue dans la barre d'outils (titre + symbole) plutôt que dans l'en-tête :
+        // sur iPhone Duo, la barre passe sur le côté et le titre sert au menu de débordement.
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await vm.refreshCurrentRecording() }
+                } label: {
+                    Label(settings.t("refresh_recording"), systemImage: "arrow.clockwise")
+                }
+                .disabled(recording == nil || vm.isLoadingDetail)
+                .help(settings.t("refresh_recording_help"))
+            }
+        }
+        // Commandes de menu macOS (⌘1…⌘4) : ciblent l'onglet de la fenêtre active.
+        .focusedSceneValue(\.detailTab, $selectedTab)
         .onChange(of: selectedTab) { _, tab in
             switch tab {
             case 2: Task { await vm.loadTranscript() }
@@ -143,4 +148,13 @@ struct RecordingDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+// MARK: - Valeurs de scène pour les commandes de menu (par fenêtre)
+
+extension FocusedValues {
+    /// View model de la fenêtre active (actualiser, synchroniser).
+    @Entry var recordingsVM: RecordingsViewModel?
+    /// Onglet affiché dans le détail de la fenêtre active.
+    @Entry var detailTab: Binding<Int>?
 }
