@@ -74,6 +74,7 @@ It is **read‑only** against Plaud (it never edits or deletes anything in your 
 | **Local cache** | Recordings and notes are cached under *Application Support* for instant reopening and offline reading. |
 | **Localization** | English 🇬🇧 · French 🇫🇷 · Chinese 🇨🇳, plus *follow system language*. |
 | **Appearance** | Light · Dark · System. |
+| **Native design** | Follows Apple's Human Interface Guidelines: layered **Liquid Glass** app icon (default, dark, tinted, clear), notes that follow **Dynamic Type**, your **accent color** and **Increase Contrast**, VoiceOver-friendly transcript, adaptive layout on **iPhone Duo** (folded / unfolded). On Mac: a **Recording** menu with shortcuts (⌘R refresh list, ⇧⌘R refresh recording, ⌥⌘S Notion sync, ⌘1–⌘4 tabs). On iPhone: pull to refresh, haptic feedback after a sync. |
 
 ---
 

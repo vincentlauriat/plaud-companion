@@ -246,62 +246,120 @@ struct MarkdownWebView {
 
     // MARK: - HTML wrapper
 
+    /// Couleur d'accent de l'utilisateur (macOS : Réglages Système → Apparence ; iOS : teinte système),
+    /// résolue en clair et en sombre pour la feuille de style.
+    struct AccentCSS: Equatable {
+        var light = "#0071e3"
+        var dark = "#0a84ff"
+        /// Variantes « contraste renforcé », comme celles que SwiftUI applique à `Color.accentColor`.
+        var lightHC = "#0040dd"
+        var darkHC = "#409cff"
+
+        static var current: AccentCSS {
+            #if os(macOS)
+            func hex(_ name: NSAppearance.Name) -> String? {
+                var out: String?
+                NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                    out = NSColor.controlAccentColor.usingColorSpace(.sRGB).map(Self.hex)
+                }
+                return out
+            }
+            let d = AccentCSS()
+            return AccentCSS(light: hex(.aqua) ?? d.light, dark: hex(.darkAqua) ?? d.dark,
+                             lightHC: hex(.accessibilityHighContrastAqua) ?? d.lightHC,
+                             darkHC: hex(.accessibilityHighContrastDarkAqua) ?? d.darkHC)
+            #else
+            func hex(_ style: UIUserInterfaceStyle, _ contrast: UIAccessibilityContrast = .normal) -> String {
+                let traits = UITraitCollection(traitsFrom: [
+                    UITraitCollection(userInterfaceStyle: style),
+                    UITraitCollection(accessibilityContrast: contrast),
+                ])
+                let c = UIColor.tintColor.resolvedColor(with: traits)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                c.getRed(&r, green: &g, blue: &b, alpha: &a)
+                return Self.hex(r, g, b)
+            }
+            return AccentCSS(light: hex(.light), dark: hex(.dark),
+                             lightHC: hex(.light, .high), darkHC: hex(.dark, .high))
+            #endif
+        }
+
+        #if os(macOS)
+        private static func hex(_ c: NSColor) -> String { hex(c.redComponent, c.greenComponent, c.blueComponent) }
+        #endif
+        private static func hex(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> String {
+            func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+            return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
+        }
+    }
+
+    /// Taille du texte : sur iOS, le style `-apple-system-body` suit la taille de texte choisie
+    /// dans Réglages (Dynamic Type) ; macOS n'a pas de Dynamic Type, on garde la taille système 13 px.
+    #if os(macOS)
+    private static let bodyFontCSS = "font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px;"
+    #else
+    private static let bodyFontCSS = "font: -apple-system-body;"
+    #endif
+
     private func wrapped(_ body: String) -> String {
-        """
+        let accent = AccentCSS.current
+        return """
         <!DOCTYPE html>
         <html>
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
-        :root { color-scheme: light dark; }
+        :root {
+            color-scheme: light dark;
+            --accent: \(accent.light);
+            --text: #1d1d1f; --text-2: #6e6e73; --text-3: #8e8e93; --text-h4: #3a3a3c;
+            --rule: rgba(128,128,128,0.2);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root { --accent: \(accent.dark); --text: #f5f5f7; --text-2: #98989d; --text-3: #8e8e93; --text-h4: #d1d1d6; }
+        }
+        /* Contraste renforcé (Accessibilité → Affichage) : textes secondaires plus foncés, filets plus nets. */
+        @media (prefers-contrast: more) {
+            :root { --accent: \(accent.lightHC); --text: #000; --text-2: #3a3a3c; --text-3: #48484a; --text-h4: #1d1d1f; --rule: rgba(128,128,128,0.55); }
+        }
+        @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+            :root { --accent: \(accent.darkHC); --text: #fff; --text-2: #d1d1d6; --text-3: #c7c7cc; --text-h4: #f2f2f7; }
+        }
         *, *::before, *::after { box-sizing: border-box; }
         html, body {
             margin: 0; padding: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-            font-size: 13px;
+            \(Self.bodyFontCSS)
             line-height: 1.65;
             background: transparent;
-            color: #1d1d1f;
+            color: var(--text);
             -webkit-font-smoothing: antialiased;
-        }
-        @media (prefers-color-scheme: dark) {
-            body { color: #f5f5f7; }
+            -webkit-text-size-adjust: 100%;
         }
         .content { padding: 16px 20px; }
-        h1 { font-size: 1.35em; font-weight: 700; margin: 1em 0 0.35em; padding-bottom: 0.2em; border-bottom: 1px solid rgba(128,128,128,0.2); }
-        h2 { font-size: 1.15em; font-weight: 600; margin: 1em 0 0.25em; color: #0071e3; }
-        @media (prefers-color-scheme: dark) { h2 { color: #0a84ff; } }
+        h1 { font-size: 1.35em; font-weight: 700; margin: 1em 0 0.35em; padding-bottom: 0.2em; border-bottom: 1px solid var(--rule); }
+        h2 { font-size: 1.15em; font-weight: 600; margin: 1em 0 0.25em; color: var(--accent); }
         h3 { font-size: 1em; font-weight: 600; margin: 0.8em 0 0.2em; }
-        h4 { font-size: 0.95em; font-weight: 600; margin: 0.7em 0 0.15em; color: #3a3a3c; }
-        h5, h6 { font-size: 0.9em; font-weight: 600; margin: 0.6em 0 0.15em; color: #6e6e73; }
-        @media (prefers-color-scheme: dark) {
-            h4 { color: #d1d1d6; }
-            h5, h6 { color: #98989d; }
-        }
-        a { color: #0071e3; text-decoration: none; }
+        h4 { font-size: 0.95em; font-weight: 600; margin: 0.7em 0 0.15em; color: var(--text-h4); }
+        h5, h6 { font-size: 0.9em; font-weight: 600; margin: 0.6em 0 0.15em; color: var(--text-2); }
+        a { color: var(--accent); text-decoration: none; }
         a:hover { text-decoration: underline; }
-        @media (prefers-color-scheme: dark) { a { color: #0a84ff; } }
-        del { color: #8e8e93; }
+        del { color: var(--text-3); }
         p { margin: 0.3em 0; }
         p.detail {
             margin: 0.15em 0 0.15em 1.2em;
-            color: #6e6e73;
+            color: var(--text-2);
             font-size: 0.93em;
         }
-        @media (prefers-color-scheme: dark) { p.detail { color: #98989d; } }
         ul, ol { margin: 0.25em 0; padding-left: 1.6em; }
         li { margin: 0.12em 0; }
         li > ul, li > ol { margin: 0.1em 0; }
         blockquote {
-            border-left: 3px solid #0071e3;
+            border-left: 3px solid var(--accent);
             margin: 0.5em 0;
             padding: 0.25em 0.75em;
-            color: #6e6e73;
+            color: var(--text-2);
             font-style: italic;
-        }
-        @media (prefers-color-scheme: dark) {
-            blockquote { border-color: #0a84ff; color: #98989d; }
         }
         code {
             font-family: "SF Mono", Menlo, Monaco, monospace;
@@ -310,7 +368,7 @@ struct MarkdownWebView {
             padding: 0.1em 0.35em;
             border-radius: 4px;
         }
-        hr { border: none; border-top: 1px solid rgba(128,128,128,0.2); margin: 1em 0; }
+        hr { border: none; border-top: 1px solid var(--rule); margin: 1em 0; }
         img {
             max-width: 100%;
             height: auto;
@@ -327,29 +385,25 @@ struct MarkdownWebView {
             padding: 0 0.45em;
             margin-left: 0.2em;
             border-radius: 0.7em;
-            background: rgba(0,113,227,0.10);
-            color: #0071e3;
+            background: color-mix(in srgb, var(--accent) 12%, transparent);
+            color: var(--accent);
             text-decoration: none;
             vertical-align: 0.1em;
         }
-        a.plaud-source:hover { background: rgba(0,113,227,0.2); }
+        a.plaud-source:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
         .plaud-card {
             display: flex; align-items: center; gap: 0.6em;
             margin: 0.4em 0 0.9em;
             padding: 0.6em 0.8em;
             border-radius: 8px;
             border: 1px dashed rgba(128,128,128,0.45);
-            color: #8e8e93;
+            color: var(--text-3);
             font-size: 0.9em;
         }
-        @media (prefers-color-scheme: dark) {
-            a.plaud-source { background: rgba(10,132,255,0.18); color: #0a84ff; }
-        }
         li.task { list-style: none; margin-left: -1.2em; }
-        li.task .cb { color: #0071e3; font-weight: 600; margin-right: 0.3em; }
-        li.task.done { color: #8e8e93; }
+        li.task .cb { color: var(--accent); font-weight: 600; margin-right: 0.3em; }
+        li.task.done { color: var(--text-3); }
         li.task.done .cb { color: #34c759; }
-        @media (prefers-color-scheme: dark) { li.task .cb { color: #0a84ff; } }
         pre {
             background: rgba(128,128,128,0.12);
             border-radius: 6px;
@@ -382,13 +436,10 @@ struct MarkdownWebView {
         .section-title {
             font-size: 1.15em;
             font-weight: 600;
-            color: #0071e3;
+            color: var(--accent);
             margin: 0 0 0.5em;
             padding-bottom: 0.2em;
-            border-bottom: 1px solid rgba(0,113,227,0.2);
-        }
-        @media (prefers-color-scheme: dark) {
-            .section-title { color: #0a84ff; border-color: rgba(10,132,255,0.2); }
+            border-bottom: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
         }
         .section { margin-bottom: 1.5em; }
         </style>

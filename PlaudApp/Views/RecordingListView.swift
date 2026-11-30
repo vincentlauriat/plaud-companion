@@ -20,17 +20,16 @@ struct RecordingListView: View {
             }
         }
         .listStyle(.sidebar)
+        #if os(iOS)
+        // Tirer pour actualiser : geste standard d'une liste iOS (même action que le bouton).
+        .refreshable { await vm.refreshAndAutoSync(settings: settings) }
+        #endif
         .searchable(text: $vm.searchText, placement: .sidebar, prompt: settings.t("search_placeholder"))
         .navigationTitle(settings.t("app_name"))
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
-                    Task {
-                        await vm.refresh()
-                        if settings.notionAutoSync && settings.notionConfigured {
-                            await vm.syncToNotion(settings: settings)
-                        }
-                    }
+                    Task { await vm.refreshAndAutoSync(settings: settings) }
                 } label: {
                     if vm.isLoadingList {
                         ProgressView().scaleEffect(0.65)
@@ -55,15 +54,6 @@ struct RecordingListView: View {
                     .disabled(vm.isSyncing || vm.isLoadingList)
                     .help(settings.t("notion_sync_help"))
                 }
-            }
-        }
-        .alert(settings.t("notion_sync_done"), isPresented: $vm.showSyncReport) {
-            Button(settings.t("ok")) { vm.showSyncReport = false }
-        } message: {
-            if let r = vm.syncReport {
-                Text(settings.notionSyncSummary(created: r.created, updated: r.updated,
-                                                skipped: r.skipped, failed: r.failed,
-                                                errors: r.errors))
             }
         }
         .overlay {

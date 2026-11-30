@@ -92,6 +92,22 @@ struct ContentView: View {
                 EmptySelectionView()
             }
         }
+        .focusedSceneValue(\.recordingsVM, vm)
+        // Compte rendu de synchro Notion au niveau de la fenêtre : la synchro peut partir du menu
+        // ou du raccourci quel que soit le mode de la barre latérale (réunions / personnes).
+        .sensoryFeedback(trigger: vm.showSyncReport) { _, shown in
+            guard shown, let r = vm.syncReport else { return nil }
+            return r.failed > 0 ? .warning : .success
+        }
+        .alert(settings.t("notion_sync_done"), isPresented: $vm.showSyncReport) {
+            Button(settings.t("ok")) { vm.showSyncReport = false }
+        } message: {
+            if let r = vm.syncReport {
+                Text(settings.notionSyncSummary(created: r.created, updated: r.updated,
+                                                skipped: r.skipped, failed: r.failed,
+                                                errors: r.errors))
+            }
+        }
         .task { await vm.loadRecordings() }
         // La bannière dépend de l'heure : on relit l'échéance à chaque retour au premier plan
         // et après un renouvellement manuel, pas seulement au chargement de la liste.
