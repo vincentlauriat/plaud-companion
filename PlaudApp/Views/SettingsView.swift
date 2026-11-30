@@ -13,6 +13,7 @@ struct SettingsView: View {
     // Brouillon du jeton Notion : rien n'est écrit dans le trousseau avant « Enregistrer ».
     @State private var notionDraft = ""
     @State private var notionTokenError: String?
+    @State private var confirmingNotionRemoval = false
     #if os(iOS)
     @State private var tokenInput = ""
     @State private var tokenPresent = false
@@ -165,7 +166,7 @@ struct SettingsView: View {
             Text(plaudStatusText).font(.callout)
         }
         if let session = plaudInfo?.refreshExpiresAt {
-            Text("\(settings.t("plaud_session_valid_until")) \(formatDate(session))")
+            Text("\(settings.t(plaudInfo?.sessionStatus == .expired ? "plaud_session_expired_on" : "plaud_session_valid_until")) \(formatDate(session))")
                 .font(.caption)
                 .foregroundStyle(sessionColor)
         }
@@ -221,6 +222,7 @@ struct SettingsView: View {
         do {
             _ = try await TokenStore.shared.forceRefresh()
             plaudMessage = settings.t("plaud_refresh_ok")
+            NotificationCenter.default.post(name: .plaudTokenDidChange, object: nil)
         } catch {
             plaudMessage = error.localizedDescription
         }
@@ -271,10 +273,17 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(settings.t("notion_token_remove"), role: .destructive) {
-                    settings.notionToken = ""
-                    notionDraft = ""
-                    notionTokenError = nil
-                    testResult = nil
+                    confirmingNotionRemoval = true
+                }
+                .confirmationDialog(settings.t("notion_token_remove_confirm"),
+                                    isPresented: $confirmingNotionRemoval) {
+                    Button(settings.t("notion_token_remove"), role: .destructive) {
+                        settings.notionToken = ""
+                        notionDraft = ""
+                        notionTokenError = nil
+                        testResult = nil
+                    }
+                    Button(settings.t("cancel"), role: .cancel) {}
                 }
             }
         }
@@ -282,6 +291,7 @@ struct SettingsView: View {
             SecureField(settings.t(settings.notionToken.isEmpty ? "notion_token" : "notion_token_replace"),
                         text: $notionDraft)
                 .onSubmit { Task { await saveNotionToken() } }
+                .onChange(of: notionDraft) { _, _ in notionTokenError = nil }
             Button(settings.t("notion_token_save")) {
                 Task { await saveNotionToken() }
             }

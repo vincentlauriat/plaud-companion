@@ -118,6 +118,8 @@ enum Strings {
             // Notion
             "settings_notion": "Synchronisation Notion",
             "notion_token": "Token d'intégration",
+            "plaud_session_expired_on": "Session expirée le",
+            "notion_token_remove_confirm": "Supprimer le token Notion enregistré ?",
             "notion_token_saved": "Token enregistré",
             "notion_token_replace": "Remplacer le token",
             "notion_token_save": "Enregistrer",
@@ -258,6 +260,8 @@ enum Strings {
             // Notion
             "settings_notion": "Notion sync",
             "notion_token": "Integration token",
+            "plaud_session_expired_on": "Session expired on",
+            "notion_token_remove_confirm": "Remove the saved Notion token?",
             "notion_token_saved": "Token saved",
             "notion_token_replace": "Replace token",
             "notion_token_save": "Save",
@@ -398,6 +402,8 @@ enum Strings {
             // Notion
             "settings_notion": "Notion 同步",
             "notion_token": "集成令牌",
+            "plaud_session_expired_on": "会话已于以下时间过期",
+            "notion_token_remove_confirm": "删除已保存的 Notion 令牌？",
             "notion_token_saved": "已保存令牌",
             "notion_token_replace": "替换令牌",
             "notion_token_save": "保存",

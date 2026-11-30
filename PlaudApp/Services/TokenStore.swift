@@ -46,6 +46,11 @@ struct PlaudTokenInfo: Sendable {
     var sessionStatus: PlaudSessionStatus { .evaluate(refreshExpiresAt: refreshExpiresAt) }
 }
 
+extension Notification.Name {
+    /// Le token Plaud a été renouvelé hors du chargement de liste (bouton des Réglages).
+    static let plaudTokenDidChange = Notification.Name("PlaudTokenDidChange")
+}
+
 actor TokenStore {
     static let shared = TokenStore()
 

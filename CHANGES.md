@@ -14,6 +14,10 @@
 - `PlaudTests` unit target (13 tests): token validator, JWT expiry decoding, session status.
   The 2-character regression test fails when the length rule is removed (checked).
 
+- Review follow-ups: banner re-reads the session date on app activation and after a manual
+  "Refresh now" (`.plaudTokenDidChange`); expired session reads "Session expired on …"; validation error
+  clears while editing; **Remove** asks for confirmation.
+
 ### Decisions
 - No local notification at D-1: it would need a notification permission prompt; the banner is enough.
 ## 2026-11-26 — Plaud session reconnected

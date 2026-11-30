@@ -131,6 +131,11 @@ final class RecordingsViewModel {
         isLoadingList = false
     }
 
+    /// Relit l'échéance du token sans appel réseau (retour au premier plan, renouvellement manuel).
+    func reloadPlaudInfo() async {
+        plaudInfo = await TokenStore.shared.tokenInfo()
+    }
+
     func refresh() async {
         await PlaudCache.shared.clearRecordings()
         await loadRecordings(forceRefresh: true)
