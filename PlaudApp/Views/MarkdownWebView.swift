@@ -251,6 +251,9 @@ struct MarkdownWebView {
     struct AccentCSS: Equatable {
         var light = "#0071e3"
         var dark = "#0a84ff"
+        /// Variantes « contraste renforcé », comme celles que SwiftUI applique à `Color.accentColor`.
+        var lightHC = "#0040dd"
+        var darkHC = "#409cff"
 
         static var current: AccentCSS {
             #if os(macOS)
@@ -261,15 +264,23 @@ struct MarkdownWebView {
                 }
                 return out
             }
-            return AccentCSS(light: hex(.aqua) ?? "#0071e3", dark: hex(.darkAqua) ?? "#0a84ff")
+            let d = AccentCSS()
+            return AccentCSS(light: hex(.aqua) ?? d.light, dark: hex(.darkAqua) ?? d.dark,
+                             lightHC: hex(.accessibilityHighContrastAqua) ?? d.lightHC,
+                             darkHC: hex(.accessibilityHighContrastDarkAqua) ?? d.darkHC)
             #else
-            func hex(_ style: UIUserInterfaceStyle) -> String {
-                let c = UIColor.tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            func hex(_ style: UIUserInterfaceStyle, _ contrast: UIAccessibilityContrast = .normal) -> String {
+                let traits = UITraitCollection(traitsFrom: [
+                    UITraitCollection(userInterfaceStyle: style),
+                    UITraitCollection(accessibilityContrast: contrast),
+                ])
+                let c = UIColor.tintColor.resolvedColor(with: traits)
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
                 c.getRed(&r, green: &g, blue: &b, alpha: &a)
                 return Self.hex(r, g, b)
             }
-            return AccentCSS(light: hex(.light), dark: hex(.dark))
+            return AccentCSS(light: hex(.light), dark: hex(.dark),
+                             lightHC: hex(.light, .high), darkHC: hex(.dark, .high))
             #endif
         }
 
@@ -310,10 +321,10 @@ struct MarkdownWebView {
         }
         /* Contraste renforcé (Accessibilité → Affichage) : textes secondaires plus foncés, filets plus nets. */
         @media (prefers-contrast: more) {
-            :root { --text: #000; --text-2: #3a3a3c; --text-3: #48484a; --text-h4: #1d1d1f; --rule: rgba(128,128,128,0.55); }
+            :root { --accent: \(accent.lightHC); --text: #000; --text-2: #3a3a3c; --text-3: #48484a; --text-h4: #1d1d1f; --rule: rgba(128,128,128,0.55); }
         }
         @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
-            :root { --text: #fff; --text-2: #d1d1d6; --text-3: #c7c7cc; --text-h4: #f2f2f7; }
+            :root { --accent: \(accent.darkHC); --text: #fff; --text-2: #d1d1d6; --text-3: #c7c7cc; --text-h4: #f2f2f7; }
         }
         *, *::before, *::after { box-sizing: border-box; }
         html, body {

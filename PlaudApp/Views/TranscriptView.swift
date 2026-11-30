@@ -137,7 +137,7 @@ struct OutlineView: View {
                     ForEach(Array(segments.enumerated()), id: \.element.id) { index, seg in
                         chapterRow(index: index, seg: seg)
                         if index < segments.count - 1 {
-                            Divider().padding(.leading, 54)
+                            Divider().padding(.leading, 20 + badgeSize + 12)
                         }
                     }
                 }
@@ -197,7 +197,7 @@ struct OutlineView: View {
                     Text(settings.t("no_transcript_for_chapter"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .padding(.leading, 54)
+                        .padding(.leading, 20 + badgeSize + 12)
                         .padding(.trailing, 20)
                         .padding(.bottom, 10)
                 } else {
@@ -223,7 +223,7 @@ struct OutlineView: View {
                             }
                         }
                     }
-                    .padding(.leading, 54)
+                    .padding(.leading, 20 + badgeSize + 12)
                     .padding(.trailing, 20)
                     .padding(.bottom, 12)
                     .transition(.opacity.combined(with: .move(edge: .top)))

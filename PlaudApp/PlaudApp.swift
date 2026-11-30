@@ -66,12 +66,7 @@ struct RecordingCommands: Commands {
         CommandMenu(settings.t("menu_recording")) {
             Button(settings.t("refresh_list")) {
                 guard let vm else { return }
-                Task {
-                    await vm.refresh()
-                    if settings.notionAutoSync && settings.notionConfigured {
-                        await vm.syncToNotion(settings: settings)
-                    }
-                }
+                Task { await vm.refreshAndAutoSync(settings: settings) }
             }
             .keyboardShortcut("r")
             .disabled(vm == nil || vm?.isLoadingList == true)
@@ -90,7 +85,7 @@ struct RecordingCommands: Commands {
                     Task { await vm.syncToNotion(settings: settings) }
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(vm == nil || vm?.isSyncing == true)
+                .disabled(vm == nil || vm?.isSyncing == true || vm?.isLoadingList == true)
             }
         }
         CommandGroup(before: .toolbar) {

@@ -139,8 +139,19 @@ final class RecordingsViewModel {
     }
 
     func refresh() async {
+        // Bouton, ⌘R et geste « tirer pour actualiser » peuvent se chevaucher.
+        guard !isLoadingList else { return }
         await PlaudCache.shared.clearRecordings()
         await loadRecordings(forceRefresh: true)
+    }
+
+    /// Actualise la liste puis, si la synchro Notion automatique est active, la lance à part :
+    /// elle ne retient pas l'indicateur de rafraîchissement et n'est pas annulée avec la vue.
+    func refreshAndAutoSync(settings: AppSettings) async {
+        await refresh()
+        if settings.notionAutoSync && settings.notionConfigured {
+            Task { await self.syncToNotion(settings: settings) }
+        }
     }
 
     private func rebuildCachedIds(for recs: [Recording]) async {
