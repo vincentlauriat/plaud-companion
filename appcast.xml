@@ -6,16 +6,16 @@
     <description>Plaud Companion release feed</description>
     <language>en</language>
     <item>
-      <title>v1.3.1</title>
-      <pubDate>Mon, 30 Nov 2026 15:54:25 +0100</pubDate>
-      <sparkle:version>48</sparkle:version>
-      <sparkle:shortVersionString>1.3.1</sparkle:shortVersionString>
+      <title>v1.4.0</title>
+      <pubDate>Tue, 01 Dec 2026 01:58:48 +0100</pubDate>
+      <sparkle:version>50</sparkle:version>
+      <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/vincentlauriat/plaud-companion/releases/tag/v1.3.1</sparkle:releaseNotesLink>
+      <sparkle:releaseNotesLink>https://github.com/vincentlauriat/plaud-companion/releases/tag/v1.4.0</sparkle:releaseNotesLink>
       <enclosure
-        url="https://github.com/vincentlauriat/plaud-companion/releases/download/v1.3.1/PlaudCompanion-1.3.1.dmg"
+        url="https://github.com/vincentlauriat/plaud-companion/releases/download/v1.4.0/PlaudCompanion-1.4.0.dmg"
         type="application/octet-stream"
-        sparkle:edSignature="x3Q0MyRagsyepAd+vsCzM+WvoSpynHEKIUcXdDUopxeFKHuvfhREYzAgKCdyT4yH9bz3keOk2s2fl6aIdIfMCg==" length="2308267" />
+        sparkle:edSignature="L0XA/fdsw+/dKDBzSVICviOIDa9x8QG3qEknPA/RXkkfBaLZGn9Ba4EeKQu8Ki0twjwQd14qFpYVdFQzI+QlAg==" length="3829599" />
     </item>
   </channel>
 </rss>
