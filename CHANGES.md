@@ -1,5 +1,12 @@
 # CHANGES
 
+## 2026-12-01 — Release v1.4.0
+
+### Changed
+- Version 1.4.0, build 50 (Apple HIG design pass, PR #12). Notarization `Accepted`, stapled, `spctl` accepted
+  (Notarized Developer ID), `codesign --deep --strict` OK, layered icon embedded (`AppIcon.icns` + `Assets.car`),
+  DMG layout present. Sparkle-signed, appcast updated.
+
 ## 2026-12-01 — Apple HIG design pass (branch feat/hig-design)
 
 ### Changed
