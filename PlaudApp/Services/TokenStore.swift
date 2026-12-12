@@ -54,15 +54,19 @@ extension Notification.Name {
 actor TokenStore {
     static let shared = TokenStore()
 
-    // macOS : fichier partagé `~/.plaud/tokens-mcp.json` écrit par le CLI MCP Plaud.
+    // macOS : fichier partagé écrit par le CLI MCP Plaud. Les versions récentes du MCP
+    // écrivent `~/.plaud/tokens-mcp-identity.json` (même format) et suppriment l'ancien
+    // `tokens-mcp.json` : on prend le nouveau s'il existe, sinon l'ancien. Résolu à chaque
+    // accès, pour suivre un login fait pendant que l'app tourne.
     // iOS : pas de home partagé → on stocke dans le conteneur de l'app
     // (`Application Support/Plaud/tokens-mcp.json`), alimenté par l'utilisateur
     // (collage du token dans les Réglages ou import via l'app Fichiers).
-    private let tokenURL: URL = {
+    private var tokenURL: URL {
         #if os(macOS)
-        return FileManager.default
-            .homeDirectoryForCurrentUser
-            .appendingPathComponent(".plaud/tokens-mcp.json")
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".plaud")
+        let identity = dir.appendingPathComponent("tokens-mcp-identity.json")
+        if FileManager.default.fileExists(atPath: identity.path) { return identity }
+        return dir.appendingPathComponent("tokens-mcp.json")
         #else
         let dir = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -70,7 +74,7 @@ actor TokenStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("tokens-mcp.json")
         #endif
-    }()
+    }
 
     private let refreshURL = URL(string:
         "https://platform.plaud.ai/developer/api/oauth/third-party/access-token/refresh")!
