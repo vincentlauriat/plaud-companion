@@ -157,6 +157,10 @@ actor ObsidianSyncService {
                 case .skipped: report.skipped += 1
                 case .deferred: report.skipped += 1; deferred += 1
                 }
+            } catch SyncError.unreadable(let name) {
+                // Nothing was written; the meeting is retried at the next sync.
+                report.skipped += 1
+                report.errors.append(SyncError.unreadable(name).localizedDescription)
             } catch {
                 report.failed += 1
                 report.errors.append(error.localizedDescription)
@@ -248,6 +252,8 @@ actor ObsidianSyncService {
         } else {
             return .skipped  // a candidate transcript name is evicted: download requested
         }
+        // A new transcript is a creation too: one of the unknown files may be the real one.
+        if ctx.deferCreation, !fm.fileExists(atPath: transcript.path) { return .deferred }
         // Index entries can come from the sync state without a read: never merge into evicted files.
         for url in [note, transcript] where isEvicted(url) {
             try? fm.startDownloadingUbiquitousItem(at: url)

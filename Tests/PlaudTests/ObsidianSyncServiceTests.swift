@@ -318,8 +318,8 @@ final class ObsidianSyncServiceTests: XCTestCase {
         let report = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Nouveau"),
                                  meeting(id: "f_x", title: "Autre", summary: "Résumé X2")])
         XCTAssertEqual(report.created + report.updated, 0, "\(report.errors)")
-        XCTAssertEqual(report.skipped, 2)
-        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.skipped, 3)
+        XCTAssertEqual(report.failed, 0)
         XCTAssertEqual(report.errors, [deferredNotice, "2026-11-30 — Autre.md : lecture impossible"])
         XCTAssertEqual(try names(yearDir), before)
         XCTAssertEqual(disk.readsOfEvicted, [])
@@ -366,8 +366,8 @@ final class ObsidianSyncServiceTests: XCTestCase {
         disk.breakReads(noteURL)
 
         let report = await sync([meeting(summary: "Nouveau résumé")])
-        XCTAssertEqual(report.failed, 1)
-        XCTAssertEqual(report.created + report.updated, 0)
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
         XCTAssertEqual(report.errors, ["2026-11-30 — Point projet.md : lecture impossible"])
         XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
         XCTAssertEqual(try read(noteURL), note)
@@ -382,6 +382,28 @@ final class ObsidianSyncServiceTests: XCTestCase {
         XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
     }
 
+    /// The note is readable but its moved transcript is offloaded and unknown (state reset): no new
+    /// transcript is written next to the note while creation is deferred.
+    func testUnknownDatalessTranscriptDefersTranscriptCreation() async throws {
+        await sync([meeting()])
+        let archive = vault.appendingPathComponent("Archive")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        // Renamed on the move: FakeDisk keys eviction by file name.
+        let movedTranscript = archive.appendingPathComponent("Transcription point projet.md")
+        try fm.moveItem(at: transcriptURL, to: movedTranscript)
+        disk.evict(movedTranscript)
+        await store.reset()
+        let note = try read(noteURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.skipped, 1, "\(report.errors)")
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
+        XCTAssertEqual(report.errors, [deferredNotice])
+        XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent])
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
     /// A transcript that exists but cannot be read is not overwritten, and the note is not written either.
     func testUnreadableTranscriptBlocksAllWrites() async throws {
         await sync([meeting()])
@@ -389,7 +411,8 @@ final class ObsidianSyncServiceTests: XCTestCase {
         disk.breakFullRead(transcriptURL)
 
         let report = await sync([meeting(summary: "Nouveau résumé")])
-        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
         XCTAssertEqual(report.errors, ["2026-11-30 — Point projet (transcription).md : lecture impossible"])
         XCTAssertEqual(try read(noteURL), note)
         XCTAssertEqual(try read(transcriptURL), transcript)
@@ -424,7 +447,8 @@ final class ObsidianSyncServiceTests: XCTestCase {
         let before = try names(yearDir)
 
         let report = await sync([meeting(summary: "Nouveau résumé")])
-        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
         XCTAssertEqual(report.errors, ["2026-11-30 — Point projet (transcription) (2).md : lecture impossible"])
         XCTAssertEqual(try names(yearDir), before)
         XCTAssertFalse(try read(noteURL).contains("Nouveau résumé"))

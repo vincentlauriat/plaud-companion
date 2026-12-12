@@ -439,15 +439,19 @@ final class RecordingsViewModel {
     private func assemble(_ rec: Recording) async -> AssembledRecording {
         let detail = try? await PlaudAPI.shared.getFile(id: rec.id)
         let noteList: [NoteSection]
+        var failure: String?
         if let detail {
             noteList = detail.noteList ?? []
             await PlaudCache.shared.saveNotes(id: rec.id, notes: noteList)
             cachedIds.insert(rec.id)
+        } else if let cached = await PlaudCache.shared.loadNotes(id: rec.id) {
+            noteList = cached
         } else {
-            noteList = await PlaudCache.shared.loadNotes(id: rec.id) ?? []
+            // Ni détail ni cache : zéro note connue, pas « aucune note » — Obsidian n'y touche pas.
+            noteList = []
+            failure = "\(rec.displayName) : notes indisponibles (détail non chargé)"
         }
         var resolved: [(section: NoteSection, markdown: String)] = []
-        var failure: String?
         for note in noteList {
             var markdown = ""
             do {
