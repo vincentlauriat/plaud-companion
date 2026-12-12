@@ -64,17 +64,48 @@ final class ObsidianVaultTests: XCTestCase {
         XCTAssertEqual(idx["f_1"]?.note?.standardizedFileURL.path, first.standardizedFileURL.path)
     }
 
-    func testScanCollectsPlaceholdersOutsideHiddenDirs() throws {
+    func testScanReportsPlaceholdersByRealNameOutsideHiddenDirs() throws {
         try write("Archive/.2026-11-30 — A.md.icloud", "")
         try write(".trash/.old.md.icloud", "")
         try write("Archive/.photo.png.icloud", "")
         try write("Archive/.hidden.md", fm("meeting", "f_h"))
         let note = try write("Réunions/n.md", fm("meeting", "f_1"))
         let scan = ObsidianVault.scan(vault)
-        XCTAssertEqual(scan.placeholders.map(\.lastPathComponent), [".2026-11-30 — A.md.icloud"])
+        XCTAssertEqual(scan.evicted.map(\.lastPathComponent), ["2026-11-30 — A.md"])
+        XCTAssertEqual(scan.unreadable, [])
         XCTAssertEqual(Set(scan.index.keys), ["f_1"])
-        XCTAssertEqual(ObsidianVault.identity(of: note)?.plaudID, "f_1")
-        XCTAssertEqual(ObsidianVault.identity(of: note)?.type, "meeting")
+        XCTAssertEqual(try ObsidianVault.identity(of: note), .plaud(id: "f_1", type: "meeting"))
+    }
+
+    func testScanNeverReadsEvictedFilesAndSeparatesUnreadable() throws {
+        let evicted = try write("A/evicted.md", fm("meeting", "f_e"))
+        let broken = try write("A/broken.md", fm("meeting", "f_b"))
+        try write("A/ok.md", fm("meeting", "f_ok"))
+        var reads: [String] = []
+        let scan = ObsidianVault.scan(vault, isEvicted: { $0.lastPathComponent == "evicted.md" }, readHead: { url in
+            reads.append(url.lastPathComponent)
+            if url.lastPathComponent == "broken.md" { throw CocoaError(.fileReadUnknown) }
+            return try ObsidianVault.readHead(url)
+        })
+        XCTAssertFalse(reads.contains("evicted.md"))
+        XCTAssertEqual(scan.evicted.map(\.lastPathComponent), [evicted.lastPathComponent])
+        XCTAssertEqual(scan.unreadable.map(\.lastPathComponent), [broken.lastPathComponent])
+        XCTAssertEqual(Set(scan.index.keys), ["f_ok"])
+    }
+
+    func testIdentityDistinguishesReadFailureFromNoFrontMatter() throws {
+        let plain = try write("plain.md", "# no front matter\n")
+        XCTAssertEqual(try ObsidianVault.identity(of: plain), ObsidianVault.Identity.none)
+        XCTAssertThrowsError(try ObsidianVault.identity(of: vault.appendingPathComponent("missing.md")))
+        XCTAssertThrowsError(try ObsidianVault.identity(of: plain, readHead: { _ in throw CocoaError(.fileReadUnknown) }))
+    }
+
+    func testIsEvictedOnLocalFilesAndPlaceholders() throws {
+        let local = try write("local.md", "x")
+        XCTAssertFalse(ObsidianVault.isEvicted(local))
+        XCTAssertFalse(ObsidianVault.isEvicted(vault.appendingPathComponent("absent.md")))
+        try write(".gone.md.icloud", "")
+        XCTAssertTrue(ObsidianVault.isEvicted(vault.appendingPathComponent("gone.md")))
     }
 
     func testMissingVaultReturnsEmpty() {
@@ -90,6 +121,10 @@ final class ObsidianVaultTests: XCTestCase {
         let before = await s1.record(for: "f_1")
         XCTAssertNil(before)
         await s1.upsert(rec)
+        let unflushed = ObsidianSyncStore(fileURL: file)
+        let beforeFlush = await unflushed.record(for: "f_1")
+        XCTAssertNil(beforeFlush, "upsert stays in memory until flush")
+        await s1.flush()
 
         let s2 = ObsidianSyncStore(fileURL: file)
         let got = await s2.record(for: "f_1")

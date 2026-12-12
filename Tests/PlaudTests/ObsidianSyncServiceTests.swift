@@ -1,10 +1,53 @@
 import XCTest
 
+/// Simulates iCloud-offloaded (dataless) and unreadable files, keyed by file name (the service
+/// sees canonical `/private/var/...` paths, the tests `/var/...`).
+final class FakeDisk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var evicted: Set<String> = []
+    private var unreadable: Set<String> = []
+    private var fullReadFails: Set<String> = []
+    private(set) var readsOfEvicted: [String] = []
+
+    private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
+
+    func evict(_ url: URL) { locked { _ = evicted.insert(url.lastPathComponent) } }
+    func download(_ url: URL) { locked { _ = evicted.remove(url.lastPathComponent) } }
+    /// Every read of this file throws.
+    func breakReads(_ url: URL) { locked { _ = unreadable.insert(url.lastPathComponent) } }
+    /// The front matter can be read, the whole file cannot.
+    func breakFullRead(_ url: URL) { locked { _ = fullReadFails.insert(url.lastPathComponent) } }
+
+    func isEvicted(_ url: URL) -> Bool {
+        locked { evicted.contains(url.lastPathComponent) } || ObsidianVault.isEvicted(url)
+    }
+
+    private func check(_ url: URL, full: Bool) throws {
+        let name = url.lastPathComponent
+        let fails: Bool = locked {
+            if evicted.contains(name) { readsOfEvicted.append(name); return true }
+            return unreadable.contains(name) || (full && fullReadFails.contains(name))
+        }
+        if fails { throw CocoaError(.fileReadUnknown) }
+    }
+
+    func readHead(_ url: URL) throws -> Data {
+        try check(url, full: false)
+        return try ObsidianVault.readHead(url)
+    }
+
+    func readFile(_ url: URL) throws -> Data {
+        try check(url, full: true)
+        return try Data(contentsOf: url)
+    }
+}
+
 final class ObsidianSyncServiceTests: XCTestCase {
     private var root: URL!
     private var vault: URL!
     private var store: ObsidianSyncStore!
     private var service: ObsidianSyncService!
+    private var disk: FakeDisk!
     private let tz = TimeZone(identifier: "Europe/Paris")!
     private let fm = FileManager.default
 
@@ -16,7 +59,12 @@ final class ObsidianSyncServiceTests: XCTestCase {
         vault = root.appendingPathComponent("Vault")
         try fm.createDirectory(at: vault, withIntermediateDirectories: true)
         store = ObsidianSyncStore(fileURL: root.appendingPathComponent("state/obsidian-sync.json"))
-        service = ObsidianSyncService(store: store, timeZone: tz)
+        let disk = FakeDisk()
+        self.disk = disk
+        service = ObsidianSyncService(store: store, timeZone: tz,
+                                      isEvicted: { disk.isEvicted($0) },
+                                      readHead: { try disk.readHead($0) },
+                                      readFile: { try disk.readFile($0) })
     }
 
     override func tearDownWithError() throws {
@@ -211,17 +259,191 @@ final class ObsidianSyncServiceTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: vault.appendingPathComponent("2026/2026-11-30 — Point projet.md").path))
     }
 
-    func testEvictedNoteIsSkippedAndNotRecreated() async throws {
+    // MARK: iCloud eviction (dataless files keep their real name) and unreadable files
+
+    private let deferredNotice = "1 note(s) iCloud en cours de téléchargement : création différée"
+
+    private func names(_ dir: URL) throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: dir.path)) }
+
+    /// (i) A state-known note offloaded by iCloud: skipped, nothing written, no `(2)`.
+    func testDatalessStateNoteIsSkippedWithoutWrite() async throws {
         await sync([meeting()])
-        let placeholder = yearDir.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
-        try fm.moveItem(at: noteURL, to: placeholder)
+        let note = try read(noteURL), transcript = try read(transcriptURL)
+        disk.evict(noteURL)
 
         let report = await sync([meeting(summary: "Nouveau résumé")])
         XCTAssertEqual(report.skipped, 1, "\(report.errors)")
-        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
-        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: yearDir.path)),
-                       [placeholder.lastPathComponent, transcriptURL.lastPathComponent])
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(try read(transcriptURL), transcript)
+        XCTAssertEqual(disk.readsOfEvicted, [])
+
+        disk.download(noteURL)
+        let again = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(again.updated, 1, "\(again.errors)")
+        XCTAssertTrue(try read(noteURL).contains("Nouveau résumé"))
     }
+
+    /// The state transcript offloaded: the note is not touched either.
+    func testDatalessStateTranscriptIsSkipped() async throws {
+        await sync([meeting()])
+        let note = try read(noteURL)
+        let noteBefore = try identity(noteURL)
+        disk.evict(transcriptURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.skipped, 1, "\(report.errors)")
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(try identity(noteURL).1, noteBefore.1)
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
+    /// (ii) An offloaded file of unknown identity (state reset): no creation this pass, the
+    /// deferral notice comes first in the errors, ahead of a meeting that failed.
+    func testUnknownDatalessFileDefersCreationWithNoticeFirst() async throws {
+        let other = meeting(id: "f_x", title: "Autre")
+        await sync([meeting(), other])
+        let archive = vault.appendingPathComponent("Archive")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        let movedNote = archive.appendingPathComponent(noteURL.lastPathComponent)
+        try fm.moveItem(at: noteURL, to: movedNote)
+        disk.evict(movedNote)
+        let otherNote = yearDir.appendingPathComponent("2026-11-30 — Autre.md")
+        disk.breakFullRead(otherNote)
+        await store.reset()
+        let before = try names(yearDir)
+
+        let report = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Nouveau"),
+                                 meeting(id: "f_x", title: "Autre", summary: "Résumé X2")])
+        XCTAssertEqual(report.created + report.updated, 0, "\(report.errors)")
+        XCTAssertEqual(report.skipped, 2)
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors, [deferredNotice, "2026-11-30 — Autre.md : lecture impossible"])
+        XCTAssertEqual(try names(yearDir), before)
+        XCTAssertEqual(disk.readsOfEvicted, [])
+
+        // Downloaded: re-adopted where it is, the new meeting is created.
+        disk.download(movedNote)
+        let after = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Nouveau")])
+        XCTAssertEqual(after.updated, 1, "\(after.errors)")
+        XCTAssertEqual(after.created, 1)
+        XCTAssertTrue(try read(movedNote).contains("Nouveau résumé"))
+        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
+    }
+
+    /// (iii) An offloaded note whose path is in the state is identified from the state: it does not
+    /// block other creations, is not re-merged while offloaded, and is never duplicated.
+    func testDatalessNoteKnownByStateDoesNotBlockCreation() async throws {
+        await sync([meeting()])
+        let archive = vault.appendingPathComponent("Archive")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        let movedNote = archive.appendingPathComponent(noteURL.lastPathComponent)
+        try fm.moveItem(at: noteURL, to: movedNote)
+        let readopted = await sync([meeting()])  // state now points to Archive/
+        XCTAssertEqual(readopted.skipped, 1, "\(readopted.errors)")
+        let recorded = await store.record(for: "f_1")
+        XCTAssertEqual(recorded?.notePath, "Archive/2026-11-30 — Point projet.md")
+        let moved = try read(movedNote)
+        disk.evict(movedNote)
+
+        let report = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Nouveau")])
+        XCTAssertEqual(report.created, 1, "\(report.errors)")
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(try read(movedNote), moved)
+        XCTAssertEqual(try names(yearDir), [transcriptURL.lastPathComponent, "2026-11-30 — Nouveau.md",
+                                            "2026-11-30 — Nouveau (transcription).md"])
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
+    /// (iv) An existing note that cannot be read: error, nothing created or written; after a state
+    /// reset its identity is unknown, so creation is deferred rather than duplicating it.
+    func testUnreadableNoteIsNeverDuplicated() async throws {
+        await sync([meeting()])
+        let note = try read(noteURL), transcript = try read(transcriptURL)
+        disk.breakReads(noteURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.created + report.updated, 0)
+        XCTAssertEqual(report.errors, ["2026-11-30 — Point projet.md : lecture impossible"])
+        XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(try read(transcriptURL), transcript)
+
+        await store.reset()
+        let reset = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(reset.created + reset.updated + reset.failed, 0, "\(reset.errors)")
+        XCTAssertEqual(reset.skipped, 1)
+        XCTAssertEqual(reset.errors,
+                       ["1 fichier(s) illisible(s) dans le coffre (2026-11-30 — Point projet.md) : création différée"])
+        XCTAssertEqual(try names(yearDir), [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
+    }
+
+    /// A transcript that exists but cannot be read is not overwritten, and the note is not written either.
+    func testUnreadableTranscriptBlocksAllWrites() async throws {
+        await sync([meeting()])
+        let note = try read(noteURL), transcript = try read(transcriptURL)
+        disk.breakFullRead(transcriptURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors, ["2026-11-30 — Point projet (transcription).md : lecture impossible"])
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(try read(transcriptURL), transcript)
+    }
+
+    /// An offloaded `(2)` transcript candidate has unknown identity: skip rather than pick `(3)`.
+    func testDatalessTranscriptCandidateIsSkipped() async throws {
+        await sync([meeting()])
+        try fm.removeItem(at: transcriptURL)
+        try "---\ntype: transcript\nplaud_id: \"f_other\"\n---\n".write(to: transcriptURL, atomically: true, encoding: .utf8)
+        let second = yearDir.appendingPathComponent("2026-11-30 — Point projet (transcription) (2).md")
+        try "x".write(to: second, atomically: true, encoding: .utf8)
+        disk.evict(second)
+        await store.reset()
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.skipped, 1, "\(report.errors)")
+        XCTAssertEqual(report.created + report.updated + report.failed, 0)
+        XCTAssertFalse(try read(noteURL).contains("Nouveau résumé"))
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
+    /// An unreadable `(2)` transcript candidate may be ours: error, no `(3)` created.
+    func testUnreadableTranscriptCandidateIsNotSkippedOver() async throws {
+        await sync([meeting()])
+        try fm.removeItem(at: transcriptURL)
+        try "---\ntype: transcript\nplaud_id: \"f_other\"\n---\n".write(to: transcriptURL, atomically: true, encoding: .utf8)
+        let second = yearDir.appendingPathComponent("2026-11-30 — Point projet (transcription) (2).md")
+        try "x".write(to: second, atomically: true, encoding: .utf8)
+        disk.breakReads(second)
+        await store.reset()
+        let before = try names(yearDir)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors, ["2026-11-30 — Point projet (transcription) (2).md : lecture impossible"])
+        XCTAssertEqual(try names(yearDir), before)
+        XCTAssertFalse(try read(noteURL).contains("Nouveau résumé"))
+    }
+
+    func testDatalessPeopleTableAbortsWithoutRewriting() async throws {
+        let folder = vault.appendingPathComponent("Réunions")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try ObsidianPeople.seed.write(to: peopleURL, atomically: true, encoding: .utf8)
+        disk.evict(peopleURL)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: yearDir.path))
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
+    // Legacy `.<name>.icloud` placeholders (older systems): the real file is absent.
 
     func testPlaceholderInYearDirDefersCreation() async throws {
         try fm.createDirectory(at: yearDir, withIntermediateDirectories: true)
@@ -231,48 +453,19 @@ final class ObsidianSyncServiceTests: XCTestCase {
         let report = await sync([meeting()])
         XCTAssertEqual(report.skipped, 1)
         XCTAssertEqual(report.created, 0)
-        XCTAssertEqual(report.errors, ["1 note(s) iCloud en cours de téléchargement : création différée"])
+        XCTAssertEqual(report.errors, [deferredNotice])
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [placeholder.lastPathComponent])
     }
 
-    func testEvictedNoteElsewhereDefersCreationThenReadopts() async throws {
+    func testPlaceholderStateNoteIsSkipped() async throws {
         await sync([meeting()])
-        let archive = vault.appendingPathComponent("Archive")
-        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
-        let content = try read(noteURL)
-        try fm.removeItem(at: noteURL)
-        let placeholder = archive.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
-        try "".write(to: placeholder, atomically: true, encoding: .utf8)
-        await store.reset()
-
-        let deferred = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Autre")])
-        XCTAssertEqual(deferred.skipped, 2)
-        XCTAssertEqual(deferred.created + deferred.updated + deferred.failed, 0)
-        XCTAssertEqual(deferred.errors, ["1 note(s) iCloud en cours de téléchargement : création différée"])
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [transcriptURL.lastPathComponent])
-
-        // Download finished: the placeholder is replaced by the real file.
-        try fm.removeItem(at: placeholder)
-        let downloaded = archive.appendingPathComponent(noteURL.lastPathComponent)
-        try content.write(to: downloaded, atomically: true, encoding: .utf8)
-        let report = await sync([meeting(summary: "Nouveau résumé")])
-        XCTAssertEqual(report.updated, 1, "\(report.errors)")
-        XCTAssertTrue(try read(downloaded).contains("Nouveau résumé"))
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [transcriptURL.lastPathComponent])
-    }
-
-    func testEvictedStateTranscriptIsSkipped() async throws {
-        await sync([meeting()])
-        let placeholder = yearDir.appendingPathComponent(".\(transcriptURL.lastPathComponent).icloud")
-        try fm.moveItem(at: transcriptURL, to: placeholder)
-        let note = try read(noteURL)
-        let noteBefore = try identity(noteURL)
+        let placeholder = yearDir.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
+        try fm.moveItem(at: noteURL, to: placeholder)
 
         let report = await sync([meeting(summary: "Nouveau résumé")])
         XCTAssertEqual(report.skipped, 1, "\(report.errors)")
-        XCTAssertEqual(try read(noteURL), note)
-        XCTAssertEqual(try identity(noteURL).1, noteBefore.1)
-        XCTAssertFalse(fm.fileExists(atPath: transcriptURL.path))
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(try names(yearDir), [placeholder.lastPathComponent, transcriptURL.lastPathComponent])
     }
 
     func testForeignFileAtRecordedPathIsNotOverwritten() async throws {

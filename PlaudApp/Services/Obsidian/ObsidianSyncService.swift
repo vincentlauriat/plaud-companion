@@ -12,10 +12,20 @@ actor ObsidianSyncService {
     private let store: ObsidianSyncStore
     private let timeZone: TimeZone
     private let fm = FileManager.default
+    /// Injectable for tests; the defaults inspect metadata / read the real disk.
+    private let isEvicted: @Sendable (URL) -> Bool
+    private let readHead: @Sendable (URL) throws -> Data
+    private let readFile: @Sendable (URL) throws -> Data
 
-    init(store: ObsidianSyncStore, timeZone: TimeZone = .current) {
+    init(store: ObsidianSyncStore, timeZone: TimeZone = .current,
+         isEvicted: @escaping @Sendable (URL) -> Bool = ObsidianVault.isEvicted,
+         readHead: @escaping @Sendable (URL) throws -> Data = ObsidianVault.readHead,
+         readFile: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.store = store
         self.timeZone = timeZone
+        self.isEvicted = isEvicted
+        self.readHead = readHead
+        self.readFile = readFile
     }
 
     enum SyncError: LocalizedError {
@@ -53,7 +63,8 @@ actor ObsidianSyncService {
         let folder: URL
         let people: ObsidianPeople
         let index: ObsidianVault.Index
-        /// Evicted Markdown files exist somewhere: one of them may be a note we would duplicate.
+        /// Evicted or unreadable Markdown files of unknown identity exist: one of them may be a
+        /// note we would duplicate, so no new note is created this pass.
         let deferCreation: Bool
     }
 
@@ -79,7 +90,9 @@ actor ObsidianSyncService {
               progress: @Sendable (Int, Int) -> Void) async -> SyncReport {
         await acquire()
         defer { release() }
-        return await run(meetings: meetings, vault: vault, subfolder: subfolder, progress: progress)
+        let report = await run(meetings: meetings, vault: vault, subfolder: subfolder, progress: progress)
+        await store.flush()  // `run` never throws: this always runs once per call
+        return report
     }
 
     private func run(meetings: [ObsidianMeeting], vault: URL, subfolder: String,
@@ -97,21 +110,38 @@ actor ObsidianSyncService {
         }
 
         let ctx: Context
-        var evictedCount = 0
+        var unknownEvicted = 0
+        var unknownUnreadable: [URL] = []
         do {
             let lexical = root.appendingPathComponent(subfolder, isDirectory: true)
             guard let folder = canonical(lexical) else { throw SyncError.outsideVault(lexical.path) }
             try ensureInside(folder, root: root, allowRoot: true)  // "" = vault root
             let people = try loadPeople(in: folder, root: root)
-            let scan = ObsidianVault.scan(root)
-            for placeholder in scan.placeholders {
-                let name = String(placeholder.lastPathComponent.dropFirst().dropLast(".icloud".count))
-                try? fm.startDownloadingUbiquitousItem(
-                    at: placeholder.deletingLastPathComponent().appendingPathComponent(name))
+            let scan = ObsidianVault.scan(root, isEvicted: isEvicted, readHead: readHead)
+
+            // Files we cannot read get their identity from the sync state (path match, no read);
+            // the others are unknown and block creation until they can be read.
+            var known: [String: (id: String, isNote: Bool)] = [:]
+            for r in await store.allRecords() {
+                known[Self.pathKey(r.notePath)] = (r.recordingID, true)
+                known[Self.pathKey(r.transcriptPath)] = (r.recordingID, false)
             }
-            ctx = Context(root: root, folder: folder, people: people, index: scan.index,
-                          deferCreation: !scan.placeholders.isEmpty)
-            evictedCount = scan.placeholders.count
+            var index = scan.index
+            let opaque = scan.evicted.map { ($0, true) } + scan.unreadable.map { ($0, false) }
+            for (url, evicted) in opaque {
+                if let k = known[Self.pathKey(relativePath(url, root: root))] {
+                    var entry = index[k.id] ?? (note: nil, transcript: nil)
+                    if k.isNote { entry.note = entry.note ?? url } else { entry.transcript = entry.transcript ?? url }
+                    index[k.id] = entry
+                } else if evicted {
+                    try? fm.startDownloadingUbiquitousItem(at: url)
+                    unknownEvicted += 1
+                } else {
+                    unknownUnreadable.append(url)
+                }
+            }
+            ctx = Context(root: root, folder: folder, people: people, index: index,
+                          deferCreation: unknownEvicted > 0 || !unknownUnreadable.isEmpty)
         } catch {
             report.failed = meetings.count
             report.errors.append(error.localizedDescription)
@@ -134,7 +164,15 @@ actor ObsidianSyncService {
             progress(i + 1, meetings.count)
         }
         if deferred > 0 {
-            report.errors.append("\(evictedCount) note(s) iCloud en cours de téléchargement : création différée")
+            var notices: [String] = []
+            if unknownEvicted > 0 {
+                notices.append("\(unknownEvicted) note(s) iCloud en cours de téléchargement : création différée")
+            }
+            if !unknownUnreadable.isEmpty {
+                let names = unknownUnreadable.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
+                notices.append("\(unknownUnreadable.count) fichier(s) illisible(s) dans le coffre (\(names)) : création différée")
+            }
+            report.errors.insert(contentsOf: notices, at: 0)
         }
         return report
     }
@@ -156,9 +194,10 @@ actor ObsidianSyncService {
         }
 
         // Locate: state note that is still ours → vault index → none.
+        // A file that exists but cannot be read throws: never create next to it.
         let indexed = ctx.index[m.plaudID]
         let note: URL?
-        if let stateNote, isOurs(stateNote, m, type: "meeting") {
+        if let stateNote, try isOurs(stateNote, m, type: "meeting") {
             note = stateNote
         } else {
             note = indexed?.note
@@ -171,14 +210,19 @@ actor ObsidianSyncService {
         }
 
         let transcript: URL
-        if let stateTranscript, isOurs(stateTranscript, m, type: "transcript") {
+        if let stateTranscript, try isOurs(stateTranscript, m, type: "transcript") {
             transcript = stateTranscript
         } else if let t = indexed?.transcript {
             transcript = t
-        } else if let t = freeTranscriptURL(nextTo: note, m) {
+        } else if let t = try freeTranscriptURL(nextTo: note, m) {
             transcript = t
         } else {
-            return .skipped  // the default transcript name is evicted: download requested
+            return .skipped  // a candidate transcript name is evicted: download requested
+        }
+        // Index entries can come from the sync state without a read: never merge into evicted files.
+        for url in [note, transcript] where isEvicted(url) {
+            try? fm.startDownloadingUbiquitousItem(at: url)
+            return .skipped
         }
         try ensureInside(note, root: root)
         try ensureInside(transcript, root: root)
@@ -196,9 +240,9 @@ actor ObsidianSyncService {
             return .skipped
         }
 
-        guard let existing = try? String(contentsOf: note, encoding: .utf8) else {
-            throw SyncError.unreadable(note.lastPathComponent)
-        }
+        // Both files are read before anything is written: a read failure leaves both untouched.
+        let existing = try readText(note)
+        let oldTranscript = transcriptExists ? try readText(transcript) : nil
         guard let merged = ObsidianRender.merge(newHead: plan.head, existing: existing) else {
             throw ConflictError(fileName: note.lastPathComponent)
         }
@@ -207,7 +251,6 @@ actor ObsidianSyncService {
         if merged != existing {
             try write(merged, to: note, root: root); wrote = true
         }
-        let oldTranscript = transcriptExists ? try? String(contentsOf: transcript, encoding: .utf8) : nil
         if oldTranscript != plan.transcriptText {
             try write(plan.transcriptText, to: transcript, root: root); wrote = true
         }
@@ -243,27 +286,39 @@ actor ObsidianSyncService {
     }
 
     /// `<base> (transcription).md` next to the note, or ` (2)`, ` (3)`… when that name belongs to
-    /// another file. nil when the default name is an evicted placeholder (download requested).
-    private func freeTranscriptURL(nextTo note: URL, _ m: ObsidianMeeting) -> URL? {
+    /// another file. nil when a candidate is evicted (download requested): its identity is unknown.
+    private func freeTranscriptURL(nextTo note: URL, _ m: ObsidianMeeting) throws -> URL? {
         let first = transcriptURL(nextTo: note)
-        if isEvicted(first) {
-            try? fm.startDownloadingUbiquitousItem(at: first)
-            return nil
-        }
         let stem = first.deletingPathExtension().lastPathComponent
         var n = 1
         while true {
             let url = n == 1 ? first : first.deletingLastPathComponent().appendingPathComponent("\(stem) (\(n)).md")
-            let free = !fm.fileExists(atPath: url.path) && !isEvicted(url)
-            if free || isOurs(url, m, type: "transcript") { return url }
+            if isEvicted(url) {
+                try? fm.startDownloadingUbiquitousItem(at: url)
+                return nil
+            }
+            if try !fm.fileExists(atPath: url.path) || isOurs(url, m, type: "transcript") { return url }
             n += 1
         }
     }
 
-    /// True when the file's front matter says it is this recording's file of this type.
-    private func isOurs(_ url: URL, _ m: ObsidianMeeting, type: String) -> Bool {
-        guard let id = ObsidianVault.identity(of: url) else { return false }
-        return id.plaudID == m.plaudID && id.type == type
+    /// True when the file's front matter says it is this recording's file of this type; false when
+    /// the file is absent or not ours. Throws when it exists but cannot be read.
+    private func isOurs(_ url: URL, _ m: ObsidianMeeting, type: String) throws -> Bool {
+        guard fm.fileExists(atPath: url.path) else { return false }
+        let identity: ObsidianVault.Identity
+        do { identity = try ObsidianVault.identity(of: url, readHead: readHead) } catch {
+            throw SyncError.unreadable(url.lastPathComponent)
+        }
+        return identity == .plaud(id: m.plaudID, type: type)
+    }
+
+    /// Whole file as UTF-8; any failure (I/O, invalid UTF-8) throws `unreadable`.
+    private func readText(_ url: URL) throws -> String {
+        guard let data = try? readFile(url), let text = String(data: data, encoding: .utf8) else {
+            throw SyncError.unreadable(url.lastPathComponent)
+        }
+        return text
     }
 
     // MARK: - Helpers
@@ -306,10 +361,7 @@ actor ObsidianSyncService {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             try write(ObsidianPeople.seed, to: url, root: root)
         }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw SyncError.unreadable(url.lastPathComponent)
-        }
-        return ObsidianPeople.parse(text)
+        return ObsidianPeople.parse(try readText(url))
     }
 
     private func write(_ text: String, to url: URL, root: URL) throws {
@@ -366,11 +418,10 @@ actor ObsidianSyncService {
         return out  // not `standardizedFileURL`: it may strip `/private` again
     }
 
-    /// True when the file is absent but iCloud left its `.<name>.icloud` placeholder.
-    private func isEvicted(_ url: URL) -> Bool {
-        guard !fm.fileExists(atPath: url.path) else { return false }
-        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
-        return fm.fileExists(atPath: placeholder.path)
+    /// Vault-relative paths compared across the enumerator and the stored state, which may use
+    /// different Unicode normal forms (é, —).
+    private static func pathKey(_ relative: String) -> String {
+        relative.precomposedStringWithCanonicalMapping
     }
 
     private func transcriptURL(nextTo note: URL) -> URL {

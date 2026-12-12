@@ -20,6 +20,8 @@ actor ObsidianSyncStore {
 
     private let fileURL: URL
     private var cache: [String: ObsidianSyncRecord]?
+    /// Upserts not yet written to disk.
+    private var dirty = false
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -40,16 +42,29 @@ actor ObsidianSyncStore {
         loadAll()[id]
     }
 
+    func allRecords() -> [ObsidianSyncRecord] {
+        Array(loadAll().values)
+    }
+
+    /// In memory only: `flush()` writes the file (once per sync run).
     func upsert(_ r: ObsidianSyncRecord) {
         var map = loadAll()
         map[r.recordingID] = r
         cache = map
-        persist(map)
+        dirty = true
+    }
+
+    /// Writes pending upserts to disk; no-op when nothing changed.
+    func flush() {
+        guard dirty, let cache else { return }
+        persist(cache)
+        dirty = false
     }
 
     /// Clears all state: the next sync re-adopts or recreates every note.
     func reset() {
         cache = [:]
+        dirty = false
         try? FileManager.default.removeItem(at: fileURL)
     }
 
