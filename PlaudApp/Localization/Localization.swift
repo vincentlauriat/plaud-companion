@@ -94,8 +94,13 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(obsidianAutoSync, forKey: "obsidianAutoSync") }
     }
 
+    /// Sous-dossier sans espaces superflus ; vide = racine du coffre.
+    var obsidianSubfolderTrimmed: String {
+        obsidianSubfolder.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var obsidianConfigured: Bool {
-        guard !obsidianVaultPath.isEmpty, ObsidianSyncService.isSafeSubfolder(obsidianSubfolder) else { return false }
+        guard !obsidianVaultPath.isEmpty, ObsidianSyncService.isSafeSubfolder(obsidianSubfolderTrimmed) else { return false }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: obsidianVaultPath, isDirectory: &isDir) && isDir.boolValue
     }

@@ -48,11 +48,11 @@ struct RecordingListView: View {
                         if vm.isSyncing {
                             ProgressView().scaleEffect(0.65)
                         } else {
-                            Label(settings.t("notion_sync"), systemImage: "arrow.triangle.2.circlepath")
+                            Label(settings.t(settings.obsidianConfigured ? "sync_cmd" : "notion_sync"), systemImage: "arrow.triangle.2.circlepath")
                         }
                     }
                     .disabled(vm.isSyncing || vm.isLoadingList)
-                    .help(settings.t("notion_sync_help"))
+                    .help(settings.t(settings.obsidianConfigured ? "sync_help" : "notion_sync_help"))
                 }
             }
         }

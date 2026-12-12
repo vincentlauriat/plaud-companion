@@ -367,6 +367,10 @@ final class RecordingsViewModel {
         #else
         let targets = recordings
         #endif
+        guard !targets.isEmpty else {
+            isSyncing = false
+            return
+        }
         syncTotal = targets.count
 
         // On privilégie un détail FRAIS : les notes distantes et les images sont servies par des
@@ -426,7 +430,7 @@ final class RecordingsViewModel {
     private func syncToObsidian(_ assembled: [AssembledRecording], settings: AppSettings,
                                 scope: SyncScope) async -> SyncReport {
         let vault = URL(fileURLWithPath: settings.obsidianVaultPath, isDirectory: true)
-        let subfolder = settings.obsidianSubfolder
+        let subfolder = settings.obsidianSubfolderTrimmed
         // Images are only written when the attachments folder is verified inside the vault.
         let attachments = ObsidianSyncService.attachmentsDirectory(vault: vault, subfolder: subfolder)
 

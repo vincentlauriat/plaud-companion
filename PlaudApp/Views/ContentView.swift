@@ -93,7 +93,7 @@ struct ContentView: View {
             }
         }
         .focusedSceneValue(\.recordingsVM, vm)
-        // Compte rendu de synchro Notion au niveau de la fenêtre : la synchro peut partir du menu
+        // Compte rendu de synchro (Notion, Obsidian) au niveau de la fenêtre : la synchro peut partir du menu
         // ou du raccourci quel que soit le mode de la barre latérale (réunions / personnes).
         .sensoryFeedback(trigger: vm.showSyncReport) { _, shown in
             guard shown, !vm.syncReports.isEmpty else { return nil }
