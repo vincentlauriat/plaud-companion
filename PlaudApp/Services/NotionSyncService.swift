@@ -53,8 +53,14 @@ actor NotionSyncService {
 
         for (i, item) in items.enumerated() {
             let title = item.recording.displayName
-            let body = buildMarkdown(for: item)
-            let hash = sha256(title + "\n" + body + "\n" + schemaSig)
+            let rec = item.recording
+            let sections = item.notes.map { (title: $0.title, markdown: $0.markdown) }
+            // Corps poussé : date affichée (langue + fuseau local). Hash : date brute UTC, stable.
+            let body = NotionContent.body(dateText: rec.dateFormatted, duration: rec.durationFormatted,
+                                          notes: sections)
+            let hash = sha256(NotionContent.hashInput(
+                title: title, rawDate: rec.startAt ?? rec.createdAt, duration: rec.durationFormatted,
+                notes: sections, schemaSignature: schemaSig))
 
             do {
                 let existing = await NotionSyncStore.shared.record(for: item.recording.id)
@@ -152,22 +158,6 @@ actor NotionSyncService {
             .map { "\($0.key):\($0.value)" }
             .sorted()
             .joined(separator: ",")
-    }
-
-    /// Assemble le corps Markdown : ligne de métadonnées + chaque section de notes.
-    /// Les images restent en chemins relatifs (stables) → hash reproductible.
-    private func buildMarkdown(for item: Item) -> String {
-        var parts: [String] = []
-        let meta = [item.recording.dateFormatted, item.recording.durationFormatted]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-        if !meta.isEmpty { parts.append("> \(meta)") }
-
-        for note in item.notes {
-            if !note.title.isEmpty { parts.append("## \(note.title)") }
-            if !note.markdown.isEmpty { parts.append(note.markdown) }
-        }
-        return parts.joined(separator: "\n\n")
     }
 
     /// Convertit le corps en blocs Notion en téléversant d'abord les images

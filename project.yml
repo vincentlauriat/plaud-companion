@@ -145,6 +145,7 @@ targets:
       - path: PlaudApp/Services/PlaudNoteLinks.swift
       - path: PlaudApp/Services/PlaudDate.swift
       - path: PlaudApp/Services/Obsidian
+      - path: PlaudApp/Services/NotionContent.swift
       - path: PlaudApp/Models/SyncReport.swift
     settings:
       base:
