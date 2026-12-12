@@ -1,0 +1,282 @@
+import XCTest
+
+final class ObsidianSyncServiceTests: XCTestCase {
+    private var root: URL!
+    private var vault: URL!
+    private var store: ObsidianSyncStore!
+    private var service: ObsidianSyncService!
+    private let tz = TimeZone(identifier: "Europe/Paris")!
+    private let fm = FileManager.default
+
+    /// 2026-11-30T16:00:59Z → 17:00 in Paris.
+    private let date = Date(timeIntervalSince1970: 1_796_054_459)
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        vault = root.appendingPathComponent("Vault")
+        try fm.createDirectory(at: vault, withIntermediateDirectories: true)
+        store = ObsidianSyncStore(fileURL: root.appendingPathComponent("state/obsidian-sync.json"))
+        service = ObsidianSyncService(store: store, timeZone: tz)
+    }
+
+    override func tearDownWithError() throws {
+        try? fm.removeItem(at: root)
+    }
+
+    // MARK: helpers
+
+    private func meeting(id: String = "f_1", title: String = "Point projet",
+                         summary: String = "Résumé initial",
+                         labels: [String] = ["Rami B.", "Vincent"]) -> ObsidianMeeting {
+        ObsidianMeeting(
+            plaudID: id, title: title, date: date, durationMs: 42 * 60_000, summary: summary,
+            notes: [(title: "Actions", markdown: "- relancer")],
+            speakerLabels: labels,
+            segments: [ObsidianSegment(startMs: 0, speaker: "Rami B.", text: "Bonjour"),
+                       ObsidianSegment(startMs: 4_000, speaker: "Vincent", text: "Salut")])
+    }
+
+    @discardableResult
+    private func sync(_ meetings: [ObsidianMeeting], subfolder: String = "Réunions") async -> SyncReport {
+        await service.sync(meetings: meetings, vault: vault, subfolder: subfolder, progress: { _, _ in })
+    }
+
+    private var yearDir: URL { vault.appendingPathComponent("Réunions/2026") }
+    private var noteURL: URL { yearDir.appendingPathComponent("2026-11-30 — Point projet.md") }
+    private var transcriptURL: URL {
+        yearDir.appendingPathComponent("2026-11-30 — Point projet (transcription).md")
+    }
+    private var peopleURL: URL { vault.appendingPathComponent("Réunions/_personnes.md") }
+
+    private func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+
+    private func identity(_ url: URL) throws -> (Date?, Int?) {
+        let a = try fm.attributesOfItem(atPath: url.path)
+        return (a[.modificationDate] as? Date, (a[.systemFileNumber] as? NSNumber)?.intValue)
+    }
+
+    private func allFiles() -> [String] {
+        let walker = fm.enumerator(at: vault, includingPropertiesForKeys: nil)!
+        return walker.compactMap { ($0 as? URL)?.standardizedFileURL.path }
+            .filter { !$0.hasSuffix("/") }
+            .sorted()
+    }
+
+    // MARK: brief tests
+
+    func testCreateThenSkip() async throws {
+        let first = await sync([meeting()])
+        XCTAssertEqual(first.created, 1)
+        XCTAssertEqual(first.failed, 0, "\(first.errors)")
+        XCTAssertTrue(fm.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: transcriptURL.path))
+        XCTAssertEqual(try read(peopleURL), ObsidianPeople.seed)
+        let note = try read(noteURL)
+        XCTAssertTrue(note.hasSuffix(ObsidianRender.marker + "\n" + ObsidianRender.userTail))
+        XCTAssertFalse(note.contains("aliases:"))
+        XCTAssertTrue(note.contains("transcript: \"[[2026-11-30 — Point projet (transcription)]]\""))
+        XCTAssertTrue(try read(transcriptURL).contains("meeting: \"[[2026-11-30 — Point projet]]\""))
+
+        let before = try (identity(noteURL), identity(transcriptURL), identity(peopleURL))
+        let second = await sync([meeting()])
+        XCTAssertEqual(second.skipped, 1)
+        XCTAssertEqual(second.created + second.updated + second.failed, 0)
+        let after = try (identity(noteURL), identity(transcriptURL), identity(peopleURL))
+        XCTAssertEqual(before.0.0, after.0.0); XCTAssertEqual(before.0.1, after.0.1)
+        XCTAssertEqual(before.1.0, after.1.0); XCTAssertEqual(before.1.1, after.1.1)
+        XCTAssertEqual(before.2.0, after.2.0); XCTAssertEqual(before.2.1, after.2.1)
+    }
+
+    func testUpdatePreservesUserNotes() async throws {
+        await sync([meeting()])
+        let handle = try FileHandle(forWritingTo: noteURL)
+        try handle.seekToEnd(); try handle.write(contentsOf: Data("perso\n".utf8)); try handle.close()
+        let transcriptBefore = try identity(transcriptURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        let note = try read(noteURL)
+        XCTAssertTrue(note.hasSuffix("## Mes notes\n\nperso\n"))
+        XCTAssertTrue(note.contains("Nouveau résumé"))
+        XCTAssertFalse(note.contains("Résumé initial"))
+        // Transcript content unchanged → not rewritten.
+        let transcriptAfter = try identity(transcriptURL)
+        XCTAssertEqual(transcriptBefore.1, transcriptAfter.1)
+    }
+
+    func testMissingMarkerIsConflict() async throws {
+        await sync([meeting()])
+        let stripped = try read(noteURL).replacingOccurrences(of: ObsidianRender.marker + "\n", with: "")
+        try stripped.write(to: noteURL, atomically: true, encoding: .utf8)
+        let transcript = try read(transcriptURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors, ["2026-11-30 — Point projet.md: marqueur absent, note non modifiée"])
+        XCTAssertEqual(try read(noteURL), stripped)
+        XCTAssertEqual(try read(transcriptURL), transcript)
+    }
+
+    func testReadoptMovedNoteAfterReset() async throws {
+        await sync([meeting()])
+        let archive = vault.appendingPathComponent("Archive")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        let movedNote = archive.appendingPathComponent(noteURL.lastPathComponent)
+        let movedTranscript = archive.appendingPathComponent(transcriptURL.lastPathComponent)
+        try fm.moveItem(at: noteURL, to: movedNote)
+        try fm.moveItem(at: transcriptURL, to: movedTranscript)
+        await store.reset()
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertTrue(try read(movedNote).contains("Nouveau résumé"))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [])
+        let record = await store.record(for: "f_1")
+        XCTAssertEqual(record?.notePath, "Archive/2026-11-30 — Point projet.md")
+        XCTAssertEqual(record?.transcriptPath, "Archive/2026-11-30 — Point projet (transcription).md")
+
+        let again = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(again.skipped, 1)
+    }
+
+    func testSameDaySameTitle() async throws {
+        let meetings = [meeting(id: "f_1", title: "Point"), meeting(id: "f_2", title: "Point")]
+        let first = await sync(meetings)
+        XCTAssertEqual(first.created, 2, "\(first.errors)")
+        let names = Set(try fm.contentsOfDirectory(atPath: yearDir.path))
+        XCTAssertEqual(names, ["2026-11-30 — Point.md", "2026-11-30 — Point (transcription).md",
+                               "2026-11-30 — Point (2).md", "2026-11-30 — Point (2) (transcription).md"])
+        XCTAssertTrue(try read(yearDir.appendingPathComponent("2026-11-30 — Point (2).md")).contains("plaud_id: \"f_2\""))
+
+        let second = await sync(meetings)
+        XCTAssertEqual(second.skipped, 2, "\(second.errors)")
+    }
+
+    func testPeopleTableEditRewrites() async throws {
+        await sync([meeting()])
+        let edited = ObsidianPeople.seed + "- Rami B. → R. Bensaid\n"
+        try edited.write(to: peopleURL, atomically: true, encoding: .utf8)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertTrue(try read(noteURL).contains("[[R. Bensaid]]"))
+        XCTAssertTrue(try read(transcriptURL).contains("R. Bensaid"))
+        XCTAssertEqual(try read(peopleURL), edited)
+    }
+
+    func testTitleChangeKeepsFileName() async throws {
+        await sync([meeting()])
+        let report = await sync([meeting(title: "Point projet Rami")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: yearDir.path)),
+                       [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
+        let note = try read(noteURL)
+        XCTAssertTrue(note.contains("aliases: [\"Point projet Rami\"]\n"))
+        XCTAssertTrue(note.contains("\n# Point projet Rami\n"))
+
+        let again = await sync([meeting(title: "Point projet Rami")])
+        XCTAssertEqual(again.skipped, 1)
+    }
+
+    // MARK: controller rulings
+
+    func testMissingVaultFailsWithoutWriting() async throws {
+        try fm.removeItem(at: vault)
+        let report = await sync([meeting(id: "f_1"), meeting(id: "f_2")])
+        XCTAssertEqual(report.failed, 2)
+        XCTAssertEqual(report.errors.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: vault.path))
+    }
+
+    func testVaultThatIsAFileFails() async throws {
+        try fm.removeItem(at: vault)
+        try "x".write(to: vault, atomically: true, encoding: .utf8)
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors.count, 1)
+    }
+
+    func testSubfolderEscapingVaultFails() async throws {
+        let report = await sync([meeting()], subfolder: "../Ailleurs")
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Ailleurs").path))
+        XCTAssertEqual(allFiles(), [])
+    }
+
+    func testEmptySubfolderUsesVaultRoot() async throws {
+        let report = await sync([meeting()], subfolder: "")
+        XCTAssertEqual(report.created, 1, "\(report.errors)")
+        XCTAssertTrue(fm.fileExists(atPath: vault.appendingPathComponent("_personnes.md").path))
+        XCTAssertTrue(fm.fileExists(atPath: vault.appendingPathComponent("2026/2026-11-30 — Point projet.md").path))
+    }
+
+    func testEvictedNoteIsSkippedAndNotRecreated() async throws {
+        await sync([meeting()])
+        let placeholder = yearDir.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
+        try fm.moveItem(at: noteURL, to: placeholder)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.skipped, 1, "\(report.errors)")
+        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: yearDir.path)),
+                       [placeholder.lastPathComponent, transcriptURL.lastPathComponent])
+    }
+
+    func testCollisionConsidersPlaceholders() async throws {
+        try fm.createDirectory(at: yearDir, withIntermediateDirectories: true)
+        let placeholder = yearDir.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
+        try "".write(to: placeholder, atomically: true, encoding: .utf8)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.created, 1, "\(report.errors)")
+        XCTAssertTrue(fm.fileExists(atPath: yearDir.appendingPathComponent("2026-11-30 — Point projet (2).md").path))
+        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
+    }
+
+    func testEvictedPeopleTableAbortsWithoutSeeding() async throws {
+        let folder = vault.appendingPathComponent("Réunions")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "".write(to: folder.appendingPathComponent("._personnes.md.icloud"), atomically: true, encoding: .utf8)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: peopleURL.path))
+        XCTAssertFalse(fm.fileExists(atPath: yearDir.path))
+    }
+
+    func testExistingPeopleTableIsNotRewritten() async throws {
+        let folder = vault.appendingPathComponent("Réunions")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let custom = "- moi: V\n- Rami B. → Rami\n"
+        try custom.write(to: peopleURL, atomically: true, encoding: .utf8)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.created, 1, "\(report.errors)")
+        XCTAssertEqual(try read(peopleURL), custom)
+        XCTAssertTrue(try read(noteURL).contains("[[Rami]]"))
+    }
+
+    func testDeletedTranscriptIsRecreated() async throws {
+        await sync([meeting()])
+        try fm.removeItem(at: transcriptURL)
+        let noteBefore = try identity(noteURL)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertTrue(fm.fileExists(atPath: transcriptURL.path))
+        XCTAssertEqual(try identity(noteURL).1, noteBefore.1)
+    }
+
+    func testProgressReportsEachMeeting() async throws {
+        final class Box: @unchecked Sendable { var calls: [(Int, Int)] = []; let lock = NSLock() }
+        let box = Box()
+        _ = await service.sync(meetings: [meeting(id: "f_1"), meeting(id: "f_2", title: "Autre")],
+                               vault: vault, subfolder: "Réunions") { i, n in
+            box.lock.lock(); box.calls.append((i, n)); box.lock.unlock()
+        }
+        XCTAssertEqual(box.calls.map { $0.0 }, [1, 2])
+        XCTAssertEqual(box.calls.map { $0.1 }, [2, 2])
+    }
+}
