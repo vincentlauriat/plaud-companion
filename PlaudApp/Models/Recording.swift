@@ -25,13 +25,7 @@ struct Recording: Codable, Identifiable {
         return "\(sec)s"
     }
 
-    var date: Date? {
-        let src = startAt ?? createdAt
-        let f1 = ISO8601DateFormatter()
-        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f1.date(from: src) { return d }
-        return ISO8601DateFormatter().date(from: src)
-    }
+    var date: Date? { PlaudDate.parse(startAt ?? createdAt) }
 
     var dateFormatted: String {
         guard let d = date else { return (startAt ?? createdAt) }
