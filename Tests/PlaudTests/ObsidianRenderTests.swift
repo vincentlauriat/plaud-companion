@@ -41,4 +41,36 @@ final class ObsidianRenderTests: XCTestCase {
         XCTAssertTrue(t.contains("meeting: \"[[2026-12-10 — Point projet Rami]]\""))
         XCTAssertTrue(t.contains("**[00:00] Rami** — a b\n\n**[01:02] Vincent** — c"))
     }
+
+    func testBaseNameControlCharsAndByteCap() {
+        let d = PlaudDate.parse("2026-12-10T13:30:00")!
+        let n = ObsidianRender.baseName(title: "a\nb\t\tc", date: d, timeZone: paris)
+        XCTAssertEqual(n, "2026-12-10 — a b c")
+        let cjk = ObsidianRender.baseName(title: String(repeating: "会", count: 150), date: d, timeZone: paris)
+        XCTAssertLessThanOrEqual(cjk.utf8.count, 200)
+    }
+    func testHostileAliasAndHeadings() {
+        let m = ObsidianMeeting(plaudID: "f\r1", title: "x\ny", date: nil, durationMs: nil, summary: nil,
+                                notes: [(title: "\n", markdown: "m")], speakerLabels: [], segments: [])
+        let head = ObsidianRender.noteHead(m, people: table, aliases: ["He said \"hi\": [[x]] \\"], transcriptBase: "t", timeZone: paris)
+        XCTAssertTrue(head.contains("aliases: [\"He said \\\"hi\\\": [[x]] \\\\\"]\n"))
+        XCTAssertTrue(head.contains("plaud_id: \"f 1\"\n"))
+        XCTAssertFalse(head.contains("date:"))
+        XCTAssertTrue(head.contains("\n# x y\n"))
+        XCTAssertTrue(head.contains("\n## Sans titre\n"))
+    }
+    func testTranscriptNilSpeakerAndHours() {
+        let m = ObsidianMeeting(plaudID: "f", title: "t", date: nil, durationMs: nil, summary: nil, notes: [],
+                                speakerLabels: [], segments: [ObsidianSegment(startMs: 0, speaker: nil, text: "z"),
+                                                              ObsidianSegment(startMs: 3_723_000, speaker: "Vincent", text: "w")])
+        let t = ObsidianRender.transcript(m, people: table, meetingBase: "b")
+        XCTAssertTrue(t.contains("**[00:00] ?** — z"))
+        XCTAssertTrue(t.contains("**[1:02:03] Vincent** — w"))
+    }
+    func testMergeIsLineAnchored() {
+        let marker = ObsidianRender.marker
+        let old = "text \(marker) inline\n\(marker)\nuser\n"
+        XCTAssertEqual(ObsidianRender.merge(newHead: "H\(marker)\n", existing: old), "H\(marker)\nuser\n")
+        XCTAssertNil(ObsidianRender.merge(newHead: "H", existing: "a \(marker) b"))
+    }
 }

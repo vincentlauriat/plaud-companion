@@ -32,21 +32,34 @@ enum ObsidianRender {
         return f.string(from: date)
     }
 
+    /// Control characters (< U+0020, U+007F) become spaces; with `collapse`, runs of spaces become one.
+    private static func flatten(_ s: String, collapse: Bool = true) -> String {
+        let mapped = String(String.UnicodeScalarView(s.unicodeScalars.map {
+            ($0.value < 0x20 || $0.value == 0x7F) ? " " : $0 }))
+        guard collapse else { return mapped }
+        return mapped.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+    }
+
+    private static func heading(_ title: String) -> String {
+        let t = flatten(title).trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "Sans titre" : t
+    }
+
     static func baseName(title: String, date: Date?, timeZone: TimeZone) -> String {
         let day = date.map { format($0, "yyyy-MM-dd", timeZone) } ?? "0000-00-00"
-        var clean = String(title.unicodeScalars.filter { !forbidden.contains($0) })
-        clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+        var clean = String(flatten(title).unicodeScalars.filter { !forbidden.contains($0) })
+        clean = flatten(clean).trimmingCharacters(in: .whitespaces)
         if clean.isEmpty { clean = "Sans titre" }
         let full = "\(day) — \(clean)"
-        guard full.count > 120 else { return full }
-        return String(full.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var capped = String(full.prefix(120))
+        while capped.utf8.count > 200 { capped.removeLast() }
+        return capped.trimmingCharacters(in: .whitespaces)
     }
 
     private static func yaml(_ s: String) -> String {
         let escaped = s.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: " ")
-        return "\"\(escaped)\""
+        return "\"\(flatten(escaped, collapse: false))\""
     }
 
     static func noteHead(_ m: ObsidianMeeting, people: ObsidianPeople, aliases: [String],
@@ -61,18 +74,26 @@ enum ObsidianRender {
             for p in participants { out += "  - \(yaml("[[\(p)]]"))\n" }
         }
         out += "transcript: \(yaml("[[\(transcriptBase)]]"))\ntags: [meeting, plaud]\n---\n\n"
-        out += "# \(m.title)\n\n"
+        out += "# \(heading(m.title))\n\n"
         if let s = m.summary, !s.isEmpty { out += "## Résumé\n\n\(s)\n\n" }
-        for n in m.notes { out += "## \(n.title)\n\n\(n.markdown)\n\n" }
+        for n in m.notes { out += "## \(heading(n.title))\n\n\(n.markdown)\n\n" }
         out += marker + "\n"
         return out
     }
 
     static func merge(newHead: String, existing: String) -> String? {
-        guard let r = existing.range(of: marker) else { return nil }
-        var rest = existing[r.upperBound...]
-        if rest.hasPrefix("\r\n") { rest = rest.dropFirst(2) } else if rest.hasPrefix("\n") { rest = rest.dropFirst() }
-        return newHead + rest
+        var from = existing.startIndex
+        while let r = existing.range(of: marker, range: from..<existing.endIndex) {
+            let atStart = r.lowerBound == existing.startIndex || existing[existing.index(before: r.lowerBound)] == "\n"
+            let after = existing[r.upperBound...]
+            if atStart && (after.isEmpty || after.hasPrefix("\n") || after.hasPrefix("\r\n")) {
+                var rest = after
+                if rest.hasPrefix("\r\n") { rest = rest.dropFirst(2) } else if rest.hasPrefix("\n") { rest = rest.dropFirst() }
+                return newHead + rest
+            }
+            from = r.upperBound
+        }
+        return nil
     }
 
     static func transcript(_ m: ObsidianMeeting, people: ObsidianPeople, meetingBase: String) -> String {
