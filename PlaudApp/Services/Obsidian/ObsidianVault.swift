@@ -5,27 +5,48 @@ enum ObsidianVault {
     /// Max bytes read from the start of each file; front matter is far smaller.
     private static let headLimit = 16 * 1024
 
+    typealias Index = [String: (note: URL?, transcript: URL?)]
+
     /// Walks every `.md` file (hidden directories such as `.obsidian` / `.trash` are skipped)
     /// and keys notes (`type: meeting`) and transcripts (`type: transcript`) by `plaud_id`.
     /// On duplicates (same id and type) the first path in sorted order wins.
-    static func indexPlaudIDs(in vault: URL) -> [String: (note: URL?, transcript: URL?)] {
+    static func indexPlaudIDs(in vault: URL) -> Index {
+        scan(vault).index
+    }
+
+    /// One walk of the vault: the `plaud_id` index plus the iCloud placeholders
+    /// (`.<name>.md.icloud`) of evicted Markdown files, which cannot be read until downloaded.
+    /// Hidden directories are skipped; hidden files are only considered as placeholders.
+    static func scan(_ vault: URL) -> (index: Index, placeholders: [URL]) {
         guard let walker = FileManager.default.enumerator(
             at: vault,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { return [:] }
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            options: [.skipsPackageDescendants]
+        ) else { return ([:], []) }
 
         var files: [URL] = []
-        for case let url as URL in walker where url.pathExtension.lowercased() == "md" {
-            if (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+        var placeholders: [URL] = []
+        for case let url as URL in walker {
+            let name = url.lastPathComponent
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+            if name.hasPrefix(".") {
+                if values?.isDirectory == true {
+                    walker.skipDescendants()
+                } else if values?.isRegularFile == true, name.lowercased().hasSuffix(".md.icloud") {
+                    placeholders.append(url)
+                }
+                continue
+            }
+            if url.pathExtension.lowercased() == "md", values?.isRegularFile == true {
                 files.append(url)
             }
         }
         files.sort { $0.path < $1.path }
+        placeholders.sort { $0.path < $1.path }
 
-        var index: [String: (note: URL?, transcript: URL?)] = [:]
+        var index: Index = [:]
         for url in files {
-            guard let (id, type) = frontMatterIdentity(of: url) else { continue }
+            guard let (id, type) = identity(of: url) else { continue }
             var entry = index[id] ?? (note: nil, transcript: nil)
             switch type {
             case "meeting": if entry.note == nil { entry.note = url }
@@ -34,11 +55,11 @@ enum ObsidianVault {
             }
             index[id] = entry
         }
-        return index
+        return (index, placeholders)
     }
 
-    /// `(plaud_id, type)` from the front matter, or nil when absent/unclosed/incomplete.
-    private static func frontMatterIdentity(of url: URL) -> (String, String)? {
+    /// `(plaud_id, type)` from the front matter, or nil when absent/unclosed/incomplete/unreadable.
+    static func identity(of url: URL) -> (plaudID: String, type: String)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: headLimit) else { return nil }

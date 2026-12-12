@@ -44,41 +44,85 @@ actor ObsidianSyncService {
         let hash: String
     }
 
-    private enum Outcome { case created, updated, skipped }
+    /// Values fixed for one sync pass. `root` and `folder` are canonical (symlinks resolved).
+    private struct Context {
+        let root: URL
+        let folder: URL
+        let people: ObsidianPeople
+        let index: ObsidianVault.Index
+        /// Evicted Markdown files exist somewhere: one of them may be a note we would duplicate.
+        let deferCreation: Bool
+    }
+
+    private enum Outcome { case created, updated, skipped, deferred }
+
+    // Overlapping `sync` calls run one after another (the actor alone would interleave them at awaits).
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquire() async {
+        if busy {
+            await withCheckedContinuation { waiters.append($0) }
+        } else {
+            busy = true
+        }
+    }
+
+    private func release() {
+        if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
+    }
 
     func sync(meetings: [ObsidianMeeting], vault: URL, subfolder: String,
               progress: @Sendable (Int, Int) -> Void) async -> SyncReport {
+        await acquire()
+        defer { release() }
+        return await run(meetings: meetings, vault: vault, subfolder: subfolder, progress: progress)
+    }
+
+    private func run(meetings: [ObsidianMeeting], vault: URL, subfolder: String,
+                     progress: @Sendable (Int, Int) -> Void) async -> SyncReport {
         var report = SyncReport()
 
         // Never treat a missing/denied vault as empty: that would recreate every note elsewhere.
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: vault.path, isDirectory: &isDir), isDir.boolValue,
-              fm.isReadableFile(atPath: vault.path), fm.isWritableFile(atPath: vault.path) else {
+              fm.isReadableFile(atPath: vault.path), fm.isWritableFile(atPath: vault.path),
+              let root = canonical(vault) else {
             report.failed = meetings.count
             report.errors.append(SyncError.vaultUnavailable(vault.path).localizedDescription)
             return report
         }
 
-        let root = vault.resolvingSymlinksInPath().standardizedFileURL
-        let folder = root.appendingPathComponent(subfolder, isDirectory: true).standardizedFileURL
-        let people: ObsidianPeople
+        let ctx: Context
+        var evictedCount = 0
         do {
-            if folder.path != root.path { try ensureInside(folder, root: root) }  // "" = vault root
-            people = try loadPeople(in: folder, root: root)
+            let lexical = root.appendingPathComponent(subfolder, isDirectory: true)
+            guard let folder = canonical(lexical) else { throw SyncError.outsideVault(lexical.path) }
+            try ensureInside(folder, root: root, allowRoot: true)  // "" = vault root
+            let people = try loadPeople(in: folder, root: root)
+            let scan = ObsidianVault.scan(root)
+            for placeholder in scan.placeholders {
+                let name = String(placeholder.lastPathComponent.dropFirst().dropLast(".icloud".count))
+                try? fm.startDownloadingUbiquitousItem(
+                    at: placeholder.deletingLastPathComponent().appendingPathComponent(name))
+            }
+            ctx = Context(root: root, folder: folder, people: people, index: scan.index,
+                          deferCreation: !scan.placeholders.isEmpty)
+            evictedCount = scan.placeholders.count
         } catch {
             report.failed = meetings.count
             report.errors.append(error.localizedDescription)
             return report
         }
 
-        let index = ObsidianVault.indexPlaudIDs(in: root)
-
+        var deferred = 0
         for (i, meeting) in meetings.enumerated() {
             do {
-                switch try await sync(meeting, root: root, folder: folder, people: people, index: index) {
+                switch try await syncOne(meeting, ctx) {
                 case .created: report.created += 1
                 case .updated: report.updated += 1
                 case .skipped: report.skipped += 1
+                case .deferred: report.skipped += 1; deferred += 1
                 }
             } catch {
                 report.failed += 1
@@ -86,53 +130,58 @@ actor ObsidianSyncService {
             }
             progress(i + 1, meetings.count)
         }
+        if deferred > 0 {
+            report.errors.append("\(evictedCount) note(s) iCloud en cours de téléchargement : création différée")
+        }
         return report
     }
 
     // MARK: - Per meeting
 
-    private func sync(_ m: ObsidianMeeting, root: URL, folder: URL, people: ObsidianPeople,
-                      index: [String: (note: URL?, transcript: URL?)]) async throws -> Outcome {
+    private func syncOne(_ m: ObsidianMeeting, _ ctx: Context) async throws -> Outcome {
+        let root = ctx.root
         let record = await store.record(for: m.plaudID)
         let stateNote = record.map { root.appendingPathComponent($0.notePath).standardizedFileURL }
         let stateTranscript = record.map { root.appendingPathComponent($0.transcriptPath).standardizedFileURL }
-
-        for url in [stateNote, stateTranscript].compactMap({ $0 }) { try ensureInside(url, root: root) }
+        let statePaths = [stateNote, stateTranscript].compactMap { $0 }
+        for url in statePaths { try ensureInside(url, root: root) }
 
         // An iCloud-evicted file still exists: ask for it and retry at the next sync.
-        for url in [stateNote, stateTranscript].compactMap({ $0 }) where isEvicted(url) {
+        for url in statePaths where isEvicted(url) {
             try? fm.startDownloadingUbiquitousItem(at: url)
             return .skipped
         }
 
-        // Locate: state record whose note exists → vault index → none.
-        let indexed = index[m.plaudID]
+        // Locate: state note that is still ours → vault index → none.
+        let indexed = ctx.index[m.plaudID]
         let note: URL?
-        if let stateNote, fm.fileExists(atPath: stateNote.path) {
+        if let stateNote, isOurs(stateNote, m, type: "meeting") {
             note = stateNote
         } else {
-            note = indexed?.note.map(normalized)
+            note = indexed?.note
         }
 
-        guard let note else { return try await create(m, root: root, folder: folder, people: people) }
+        // Not found (including a note the user deleted while its state record lives on) → recreate.
+        guard let note else {
+            if ctx.deferCreation { return .deferred }
+            return try await create(m, ctx)
+        }
 
         let transcript: URL
-        if let stateTranscript, fm.fileExists(atPath: stateTranscript.path) {
+        if let stateTranscript, isOurs(stateTranscript, m, type: "transcript") {
             transcript = stateTranscript
         } else if let t = indexed?.transcript {
-            transcript = normalized(t)
+            transcript = t
+        } else if let t = freeTranscriptURL(nextTo: note, m) {
+            transcript = t
         } else {
-            transcript = transcriptURL(nextTo: note)
+            return .skipped  // the default transcript name is evicted: download requested
         }
         try ensureInside(note, root: root)
         try ensureInside(transcript, root: root)
-        if isEvicted(transcript) {
-            try? fm.startDownloadingUbiquitousItem(at: transcript)
-            return .skipped
-        }
 
         let base = note.deletingPathExtension().lastPathComponent
-        let plan = makePlan(m, note: note, transcript: transcript, people: people,
+        let plan = makePlan(m, note: note, transcript: transcript, people: ctx.people,
                             aliases: aliases(for: m, currentBase: base))
 
         let transcriptExists = fm.fileExists(atPath: transcript.path)
@@ -163,10 +212,10 @@ actor ObsidianSyncService {
         return wrote ? .updated : .skipped
     }
 
-    private func create(_ m: ObsidianMeeting, root: URL, folder: URL, people: ObsidianPeople) async throws -> Outcome {
+    private func create(_ m: ObsidianMeeting, _ ctx: Context) async throws -> Outcome {
         let base = ObsidianRender.baseName(title: m.title, date: m.date, timeZone: timeZone)
         // `baseName` starts with the local `yyyy-MM-dd` (or `0000-00-00` without a date).
-        let yearDir = folder.appendingPathComponent(String(base.prefix(4)), isDirectory: true)
+        let yearDir = ctx.folder.appendingPathComponent(String(base.prefix(4)), isDirectory: true)
 
         var n = 1
         var note: URL
@@ -178,14 +227,40 @@ actor ObsidianSyncService {
             n += 1
         } while [note, transcript].contains(where: { fm.fileExists(atPath: $0.path) || isEvicted($0) })
 
-        try ensureInside(note, root: root)
-        try ensureInside(transcript, root: root)
-        let plan = makePlan(m, note: note, transcript: transcript, people: people, aliases: [])
+        try ensureInside(note, root: ctx.root)
+        try ensureInside(transcript, root: ctx.root)
+        let plan = makePlan(m, note: note, transcript: transcript, people: ctx.people, aliases: [])
         try fm.createDirectory(at: yearDir, withIntermediateDirectories: true)
-        try write(plan.transcriptText, to: transcript, root: root)
-        try write(plan.head + ObsidianRender.userTail, to: note, root: root)
-        await upsert(m, plan: plan, root: root)
+        // Note first: if the transcript write fails, nothing is recorded and the next sync
+        // re-adopts the note through the vault index and writes the transcript next to it.
+        try write(plan.head + ObsidianRender.userTail, to: note, root: ctx.root)
+        try write(plan.transcriptText, to: transcript, root: ctx.root)
+        await upsert(m, plan: plan, root: ctx.root)
         return .created
+    }
+
+    /// `<base> (transcription).md` next to the note, or ` (2)`, ` (3)`… when that name belongs to
+    /// another file. nil when the default name is an evicted placeholder (download requested).
+    private func freeTranscriptURL(nextTo note: URL, _ m: ObsidianMeeting) -> URL? {
+        let first = transcriptURL(nextTo: note)
+        if isEvicted(first) {
+            try? fm.startDownloadingUbiquitousItem(at: first)
+            return nil
+        }
+        let stem = first.deletingPathExtension().lastPathComponent
+        var n = 1
+        while true {
+            let url = n == 1 ? first : first.deletingLastPathComponent().appendingPathComponent("\(stem) (\(n)).md")
+            let free = !fm.fileExists(atPath: url.path) && !isEvicted(url)
+            if free || isOurs(url, m, type: "transcript") { return url }
+            n += 1
+        }
+    }
+
+    /// True when the file's front matter says it is this recording's file of this type.
+    private func isOurs(_ url: URL, _ m: ObsidianMeeting, type: String) -> Bool {
+        guard let id = ObsidianVault.identity(of: url) else { return false }
+        return id.plaudID == m.plaudID && id.type == type
     }
 
     // MARK: - Helpers
@@ -239,9 +314,30 @@ actor ObsidianSyncService {
         try Data(text.utf8).write(to: url, options: .atomic)
     }
 
-    private func ensureInside(_ url: URL, root: URL) throws {
-        let path = url.standardizedFileURL.path
-        guard path.hasPrefix(root.path + "/") else { throw SyncError.outsideVault(path) }
+    /// The canonical path (symlinks resolved) must lie under the canonical vault root.
+    private func ensureInside(_ url: URL, root: URL, allowRoot: Bool = false) throws {
+        guard let path = canonical(url)?.path,
+              path.hasPrefix(root.path + "/") || (allowRoot && path == root.path) else {
+            throw SyncError.outsideVault(url.standardizedFileURL.path)
+        }
+    }
+
+    /// `realpath` of the deepest existing ancestor, plus the not-yet-existing components.
+    /// nil when a component cannot be resolved (e.g. a dangling symlink).
+    private func canonical(_ url: URL) -> URL? {
+        var existing = url.standardizedFileURL
+        var rest: [String] = []
+        var st = stat()
+        while lstat(existing.path, &st) != 0 {
+            guard existing.path != "/" else { return nil }
+            rest.insert(existing.lastPathComponent, at: 0)
+            existing = existing.deletingLastPathComponent()
+        }
+        guard let real = realpath(existing.path, nil) else { return nil }
+        defer { free(real) }
+        var out = URL(fileURLWithPath: String(cString: real))
+        for component in rest { out.appendPathComponent(component) }
+        return out  // not `standardizedFileURL`: it may strip `/private` again
     }
 
     /// True when the file is absent but iCloud left its `.<name>.icloud` placeholder.
@@ -256,14 +352,9 @@ actor ObsidianSyncService {
         return note.deletingLastPathComponent().appendingPathComponent("\(base) (transcription).md")
     }
 
-    /// Same symlink/standardization treatment as the vault root, so prefixes compare.
-    private func normalized(_ url: URL) -> URL {
-        url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
-            .appendingPathComponent(url.lastPathComponent)
-    }
-
     private func relativePath(_ url: URL, root: URL) -> String {
-        String(normalized(url).path.dropFirst(root.path.count + 1))
+        let path = canonical(url)?.path ?? url.standardizedFileURL.path
+        return String(path.dropFirst(root.path.count + 1))
     }
 
     private func sha256(_ s: String) -> String {

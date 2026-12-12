@@ -64,6 +64,19 @@ final class ObsidianVaultTests: XCTestCase {
         XCTAssertEqual(idx["f_1"]?.note?.standardizedFileURL.path, first.standardizedFileURL.path)
     }
 
+    func testScanCollectsPlaceholdersOutsideHiddenDirs() throws {
+        try write("Archive/.2026-11-30 — A.md.icloud", "")
+        try write(".trash/.old.md.icloud", "")
+        try write("Archive/.photo.png.icloud", "")
+        try write("Archive/.hidden.md", fm("meeting", "f_h"))
+        let note = try write("Réunions/n.md", fm("meeting", "f_1"))
+        let scan = ObsidianVault.scan(vault)
+        XCTAssertEqual(scan.placeholders.map(\.lastPathComponent), [".2026-11-30 — A.md.icloud"])
+        XCTAssertEqual(Set(scan.index.keys), ["f_1"])
+        XCTAssertEqual(ObsidianVault.identity(of: note)?.plaudID, "f_1")
+        XCTAssertEqual(ObsidianVault.identity(of: note)?.type, "meeting")
+    }
+
     func testMissingVaultReturnsEmpty() {
         XCTAssertTrue(ObsidianVault.indexPlaudIDs(in: vault.appendingPathComponent("nope")).isEmpty)
     }

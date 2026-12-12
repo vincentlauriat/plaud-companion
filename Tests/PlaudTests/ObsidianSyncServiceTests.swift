@@ -223,15 +223,121 @@ final class ObsidianSyncServiceTests: XCTestCase {
                        [placeholder.lastPathComponent, transcriptURL.lastPathComponent])
     }
 
-    func testCollisionConsidersPlaceholders() async throws {
+    func testPlaceholderInYearDirDefersCreation() async throws {
         try fm.createDirectory(at: yearDir, withIntermediateDirectories: true)
         let placeholder = yearDir.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
         try "".write(to: placeholder, atomically: true, encoding: .utf8)
 
         let report = await sync([meeting()])
-        XCTAssertEqual(report.created, 1, "\(report.errors)")
-        XCTAssertTrue(fm.fileExists(atPath: yearDir.appendingPathComponent("2026-11-30 — Point projet (2).md").path))
-        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.created, 0)
+        XCTAssertEqual(report.errors, ["1 note(s) iCloud en cours de téléchargement : création différée"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [placeholder.lastPathComponent])
+    }
+
+    func testEvictedNoteElsewhereDefersCreationThenReadopts() async throws {
+        await sync([meeting()])
+        let archive = vault.appendingPathComponent("Archive")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        let content = try read(noteURL)
+        try fm.removeItem(at: noteURL)
+        let placeholder = archive.appendingPathComponent(".\(noteURL.lastPathComponent).icloud")
+        try "".write(to: placeholder, atomically: true, encoding: .utf8)
+        await store.reset()
+
+        let deferred = await sync([meeting(summary: "Nouveau résumé"), meeting(id: "f_new", title: "Autre")])
+        XCTAssertEqual(deferred.skipped, 2)
+        XCTAssertEqual(deferred.created + deferred.updated + deferred.failed, 0)
+        XCTAssertEqual(deferred.errors, ["1 note(s) iCloud en cours de téléchargement : création différée"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [transcriptURL.lastPathComponent])
+
+        // Download finished: the placeholder is replaced by the real file.
+        try fm.removeItem(at: placeholder)
+        let downloaded = archive.appendingPathComponent(noteURL.lastPathComponent)
+        try content.write(to: downloaded, atomically: true, encoding: .utf8)
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertTrue(try read(downloaded).contains("Nouveau résumé"))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: yearDir.path), [transcriptURL.lastPathComponent])
+    }
+
+    func testEvictedStateTranscriptIsSkipped() async throws {
+        await sync([meeting()])
+        let placeholder = yearDir.appendingPathComponent(".\(transcriptURL.lastPathComponent).icloud")
+        try fm.moveItem(at: transcriptURL, to: placeholder)
+        let note = try read(noteURL)
+        let noteBefore = try identity(noteURL)
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.skipped, 1, "\(report.errors)")
+        XCTAssertEqual(try read(noteURL), note)
+        XCTAssertEqual(try identity(noteURL).1, noteBefore.1)
+        XCTAssertFalse(fm.fileExists(atPath: transcriptURL.path))
+    }
+
+    func testForeignFileAtRecordedPathIsNotOverwritten() async throws {
+        let a = meeting(id: "f_a", title: "Point")
+        let b = meeting(id: "f_b", title: "Point", summary: "Résumé B")
+        await sync([a])
+        let projets = vault.appendingPathComponent("Projets")
+        try fm.createDirectory(at: projets, withIntermediateDirectories: true)
+        let freedNote = yearDir.appendingPathComponent("2026-11-30 — Point.md")
+        let freedTranscript = yearDir.appendingPathComponent("2026-11-30 — Point (transcription).md")
+        let movedNote = projets.appendingPathComponent(freedNote.lastPathComponent)
+        try fm.moveItem(at: freedNote, to: movedNote)
+        try fm.moveItem(at: freedTranscript, to: projets.appendingPathComponent(freedTranscript.lastPathComponent))
+
+        let createdB = await sync([b])
+        XCTAssertEqual(createdB.created, 1, "\(createdB.errors)")
+        XCTAssertTrue(try read(freedNote).contains("plaud_id: \"f_b\""))
+        let bNote = try read(freedNote), bTranscript = try read(freedTranscript)
+        let bIDs = try (identity(freedNote).1, identity(freedTranscript).1)
+
+        let report = await sync([meeting(id: "f_a", title: "Point", summary: "Résumé A2")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertTrue(try read(movedNote).contains("Résumé A2"))
+        XCTAssertEqual(try read(freedNote), bNote)
+        XCTAssertEqual(try read(freedTranscript), bTranscript)
+        XCTAssertEqual(try identity(freedNote).1, bIDs.0)
+        XCTAssertEqual(try identity(freedTranscript).1, bIDs.1)
+        let record = await store.record(for: "f_a")
+        XCTAssertEqual(record?.notePath, "Projets/2026-11-30 — Point.md")
+    }
+
+    func testForeignFileAtDefaultTranscriptNameIsKept() async throws {
+        await sync([meeting()])
+        try fm.removeItem(at: transcriptURL)
+        let foreign = "---\ntype: transcript\nplaud_id: \"f_other\"\n---\n\nautre\n"
+        try foreign.write(to: transcriptURL, atomically: true, encoding: .utf8)
+        await store.reset()
+
+        let report = await sync([meeting(summary: "Nouveau résumé")])
+        XCTAssertEqual(report.updated, 1, "\(report.errors)")
+        XCTAssertEqual(try read(transcriptURL), foreign)
+        let second = yearDir.appendingPathComponent("2026-11-30 — Point projet (transcription) (2).md")
+        XCTAssertTrue(try read(second).contains("plaud_id: \"f_1\""))
+        XCTAssertTrue(try read(noteURL).contains("transcript: \"[[2026-11-30 — Point projet (transcription) (2)]]\""))
+    }
+
+    func testConcurrentSyncsCreateOneNote() async throws {
+        async let r1 = service.sync(meetings: [meeting()], vault: vault, subfolder: "Réunions") { _, _ in }
+        async let r2 = service.sync(meetings: [meeting()], vault: vault, subfolder: "Réunions") { _, _ in }
+        let (a, b) = await (r1, r2)
+        XCTAssertEqual(a.created + b.created, 1)
+        XCTAssertEqual(a.skipped + b.skipped, 1)
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: yearDir.path)),
+                       [noteURL.lastPathComponent, transcriptURL.lastPathComponent])
+    }
+
+    func testSymlinkedSubfolderOutsideVaultFails() async throws {
+        let outside = root.appendingPathComponent("Outside")
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: vault.appendingPathComponent("Réunions"), withDestinationURL: outside)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.errors.count, 1)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
     }
 
     func testEvictedPeopleTableAbortsWithoutSeeding() async throws {
