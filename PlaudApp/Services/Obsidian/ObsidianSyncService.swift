@@ -166,15 +166,44 @@ actor ObsidianSyncService {
         if deferred > 0 {
             var notices: [String] = []
             if unknownEvicted > 0 {
-                notices.append("\(unknownEvicted) note(s) iCloud en cours de téléchargement : création différée")
+                notices.append("\(unknownEvicted) \(Self.evictedNotice)\(Self.deferredSuffix)")
             }
             if !unknownUnreadable.isEmpty {
                 let names = unknownUnreadable.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-                notices.append("\(unknownUnreadable.count) fichier(s) illisible(s) dans le coffre (\(names)) : création différée")
+                notices.append("\(unknownUnreadable.count) \(Self.unreadableNotice) (\(names))\(Self.deferredSuffix)")
             }
             report.errors.insert(contentsOf: notices, at: 0)
         }
         return report
+    }
+
+    private static let evictedNotice = "note(s) iCloud en cours de téléchargement"
+    private static let unreadableNotice = "fichier(s) illisible(s) dans le coffre"
+    private static let deferredSuffix = " : création différée"
+
+    /// Combines the reports of successive `sync` calls (chunks): counts summed, identical errors
+    /// kept once, deferral notices first and only the first one of each kind.
+    static func merge(_ a: SyncReport, _ b: SyncReport) -> SyncReport {
+        var out = a
+        out.created += b.created
+        out.updated += b.updated
+        out.skipped += b.skipped
+        out.failed += b.failed
+        func kind(_ e: String) -> String? {
+            guard e.hasSuffix(deferredSuffix) else { return nil }
+            return e.contains(evictedNotice) ? evictedNotice : e.contains(unreadableNotice) ? unreadableNotice : nil
+        }
+        var notices = a.errors.prefix { kind($0) != nil }.count
+        for e in b.errors {
+            if let k = kind(e) {
+                if !out.errors.prefix(notices).contains(where: { kind($0) == k }) {
+                    out.errors.insert(e, at: notices); notices += 1
+                }
+            } else if !out.errors.contains(e) {
+                out.errors.append(e)
+            }
+        }
+        return out
     }
 
     // MARK: - Per meeting
@@ -380,6 +409,15 @@ actor ObsidianSyncService {
     static func isInside(_ url: URL, root: URL, allowRoot: Bool = false) -> Bool {
         guard let path = canonicalURL(url)?.path else { return false }
         return path.hasPrefix(root.path + "/") || (allowRoot && path == root.path)
+    }
+
+    /// Atomic write of `data` to `url`, refused when the canonical path (symlinks and `..`
+    /// resolved) is not inside the canonical vault.
+    static func writeInsideVault(_ data: Data, to url: URL, vault: URL) throws {
+        guard let root = canonicalURL(vault), isInside(url, root: root) else {
+            throw SyncError.outsideVault(url.standardizedFileURL.path)
+        }
+        try data.write(to: url, options: .atomic)
     }
 
     /// A subfolder setting is usable when it is relative (not absolute) and has no `..` component.

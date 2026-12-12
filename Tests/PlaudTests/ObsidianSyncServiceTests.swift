@@ -578,4 +578,35 @@ final class ObsidianSyncServiceTests: XCTestCase {
         XCTAssertEqual(box.calls.map { $0.0 }, [1, 2])
         XCTAssertEqual(box.calls.map { $0.1 }, [2, 2])
     }
+
+    func testWriteInsideVaultRefusesEscapes() throws {
+        let dir = vault.appendingPathComponent("Réunions/_attachments")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try ObsidianSyncService.writeInsideVault(Data("img".utf8), to: dir.appendingPathComponent("a.png"), vault: vault)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("a.png")), Data("img".utf8))
+
+        XCTAssertThrowsError(try ObsidianSyncService.writeInsideVault(
+            Data(), to: vault.appendingPathComponent("../escape.png"), vault: vault))
+        let outside = root.appendingPathComponent("Outside")
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: dir.appendingPathComponent("link"), withDestinationURL: outside)
+        XCTAssertThrowsError(try ObsidianSyncService.writeInsideVault(
+            Data(), to: dir.appendingPathComponent("link/b.png"), vault: vault))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("escape.png").path))
+    }
+
+    func testMergeReportsKeepsDeferralNoticesFirstAndDedupes() {
+        var a = SyncReport(); a.created = 1; a.failed = 1
+        a.errors = [deferredNotice, "x.md : lecture impossible"]
+        var b = SyncReport(); b.updated = 2; b.skipped = 3; b.failed = 1
+        b.errors = ["2 note(s) iCloud en cours de téléchargement : création différée",
+                    "1 fichier(s) illisible(s) dans le coffre (y.md) : création différée",
+                    "x.md : lecture impossible", "z.md : lecture impossible"]
+        let m = ObsidianSyncService.merge(a, b)
+        XCTAssertEqual([m.created, m.updated, m.skipped, m.failed], [1, 2, 3, 2])
+        XCTAssertEqual(m.errors, [deferredNotice,
+                                  "1 fichier(s) illisible(s) dans le coffre (y.md) : création différée",
+                                  "x.md : lecture impossible", "z.md : lecture impossible"])
+    }
 }
