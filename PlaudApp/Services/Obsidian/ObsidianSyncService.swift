@@ -330,9 +330,9 @@ actor ObsidianSyncService {
         return path.hasPrefix(root.path + "/") || (allowRoot && path == root.path)
     }
 
-    /// A subfolder setting is usable when it is relative and has no `..` component.
+    /// A subfolder setting is usable when it is relative (not absolute) and has no `..` component.
     static func isSafeSubfolder(_ subfolder: String) -> Bool {
-        !subfolder.hasPrefix("/") && !subfolder.hasPrefix("~")
+        !subfolder.hasPrefix("/")
             && !subfolder.split(separator: "/", omittingEmptySubsequences: false).contains("..")
     }
 

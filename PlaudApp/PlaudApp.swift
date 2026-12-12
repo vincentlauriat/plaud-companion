@@ -80,7 +80,7 @@ struct RecordingCommands: Commands {
 
             if settings.notionConfigured || settings.obsidianConfigured {
                 Divider()
-                Button(settings.t("sync_notion_cmd")) {
+                Button(settings.t(settings.obsidianConfigured ? "sync_cmd" : "sync_notion_cmd")) {
                     guard let vm else { return }
                     Task { await vm.syncAll(settings: settings, scope: .all) }
                 }

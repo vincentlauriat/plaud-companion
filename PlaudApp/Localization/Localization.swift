@@ -149,12 +149,12 @@ final class AppSettings {
         return "\(n) \(unit)"
     }
 
-    /// Résumé lisible d'une passe de synchro Notion.
-    func notionSyncSummary(created: Int, updated: Int, skipped: Int, failed: Int, errors: [String]) -> String {
-        var line = "\(t("notion_created")) : \(created)   ·   \(t("notion_updated")) : \(updated)   ·   \(t("notion_skipped")) : \(skipped)"
-        if failed > 0 {
-            line += "   ·   \(t("notion_failed")) : \(failed)"
-            let detail = errors.prefix(5).joined(separator: "\n")
+    /// Résumé lisible d'une passe de synchro (Notion ou Obsidian).
+    func syncSummary(_ report: SyncReport) -> String {
+        var line = "\(t("notion_created")) : \(report.created)   ·   \(t("notion_updated")) : \(report.updated)   ·   \(t("notion_skipped")) : \(report.skipped)"
+        if report.failed > 0 {
+            line += "   ·   \(t("notion_failed")) : \(report.failed)"
+            let detail = report.errors.prefix(5).joined(separator: "\n")
             if !detail.isEmpty { line += "\n\n" + detail }
         }
         return line

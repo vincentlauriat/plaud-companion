@@ -40,7 +40,7 @@ struct RecordingListView: View {
                 .disabled(vm.isLoadingList)
                 .help(settings.t("refresh_help"))
             }
-            if settings.notionConfigured {
+            if settings.notionConfigured || settings.obsidianConfigured {
                 ToolbarItem(placement: .automatic) {
                     Button {
                         Task { await vm.syncAll(settings: settings, scope: .all) }

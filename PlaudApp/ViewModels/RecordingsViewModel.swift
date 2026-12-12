@@ -356,17 +356,24 @@ final class RecordingsViewModel {
         isSyncing = true
         syncReports = []
         syncDone = 0
-        syncTotal = recordings.count
+        #if os(macOS)
+        // Obsidian seul en synchro récente : seules les réunions retenues sont traitées, le total
+        // doit les refléter pour que la progression atteigne 100 %.
+        var targets: [Recording] = []
+        for rec in recordings {
+            if !toNotion, scope == .recent, !(await obsidianKeeps(rec)) { continue }
+            targets.append(rec)
+        }
+        #else
+        let targets = recordings
+        #endif
+        syncTotal = targets.count
 
         // On privilégie un détail FRAIS : les notes distantes et les images sont servies par des
         // URLs S3 pré-signées qui expirent — un cache disque pourrait contenir des liens morts.
         // Repli sur le cache uniquement si le réseau échoue.
         var assembled: [AssembledRecording] = []
-        for rec in recordings {
-            #if os(macOS)
-            // Obsidian seul en synchro récente : pas d'appel réseau pour les réunions écartées.
-            if !toNotion, scope == .recent, !(await obsidianKeeps(rec)) { continue }
-            #endif
+        for rec in targets {
             let detail = try? await PlaudAPI.shared.getFile(id: rec.id)
             let noteList: [NoteSection]
             if let detail {

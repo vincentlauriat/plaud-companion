@@ -99,14 +99,11 @@ struct ContentView: View {
             guard shown, !vm.syncReports.isEmpty else { return nil }
             return vm.syncReports.contains { $0.report.failed > 0 } ? .warning : .success
         }
-        .alert(settings.t("notion_sync_done"), isPresented: $vm.showSyncReport) {
+        .alert(settings.t("sync_done"), isPresented: $vm.showSyncReport) {
             Button(settings.t("ok")) { vm.showSyncReport = false }
         } message: {
             Text(vm.syncReports.map { entry in
-                let r = entry.report
-                return entry.destination + "\n" + settings.notionSyncSummary(
-                    created: r.created, updated: r.updated, skipped: r.skipped,
-                    failed: r.failed, errors: r.errors)
+                entry.destination + "\n" + settings.syncSummary(entry.report)
             }.joined(separator: "\n\n"))
         }
         .task { await vm.loadRecordings() }

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
@@ -14,6 +17,9 @@ struct SettingsView: View {
     @State private var notionDraft = ""
     @State private var notionTokenError: String?
     @State private var confirmingNotionRemoval = false
+    #if os(macOS)
+    @State private var obsidianResetMessage: String?
+    #endif
     #if os(iOS)
     @State private var tokenInput = ""
     @State private var tokenPresent = false
@@ -128,6 +134,37 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            #if os(macOS)
+            Section(settings.t("settings_obsidian")) {
+                HStack {
+                    Text(settings.t("obsidian_vault"))
+                    Text(settings.obsidianVaultPath.isEmpty ? "—" : settings.obsidianVaultPath)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button(settings.t("obsidian_choose")) { chooseObsidianVault() }
+                }
+                TextField(settings.t("obsidian_subfolder"), text: $settings.obsidianSubfolder)
+                Toggle(settings.t("obsidian_autosync"), isOn: $settings.obsidianAutoSync)
+
+                Button(settings.t("obsidian_reset"), role: .destructive) {
+                    Task {
+                        await ObsidianSyncStore.shared.reset()
+                        obsidianResetMessage = settings.t("obsidian_reset_done")
+                    }
+                }
+                if let obsidianResetMessage {
+                    Text(obsidianResetMessage).font(.callout).foregroundStyle(.secondary)
+                }
+
+                Text(settings.t("obsidian_help"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            #endif
 
             Section(settings.t("settings_cache")) {
                 Button(settings.t("cache_clear"), role: .destructive) {
@@ -315,6 +352,23 @@ struct SettingsView: View {
             if settings.notionConfigured { await testConnection() }
         }
     }
+
+    #if os(macOS)
+    private func chooseObsidianVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = settings.t("obsidian_choose")
+        if !settings.obsidianVaultPath.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: settings.obsidianVaultPath, isDirectory: true)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            settings.obsidianVaultPath = url.path
+        }
+    }
+    #endif
 
     private func testConnection() async {
         testing = true
