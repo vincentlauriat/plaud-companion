@@ -81,4 +81,25 @@ final class ObsidianRenderTests: XCTestCase {
         XCTAssertEqual(ObsidianRender.merge(newHead: "new\n" + ObsidianRender.marker + "\n", existing: old),
                        "new\n" + ObsidianRender.marker + "\n" + user)
     }
+
+    func testWikiTargetStripsLinkSyntaxAndSlashes() {
+        XCTAssertEqual(ObsidianRender.wikiTarget("R. [B]ensaid|alias#h^b"), "R. Bensaidaliashb")
+        XCTAssertEqual(ObsidianRender.wikiTarget("Acme/Paris\\Sud"), "Acme-Paris-Sud")
+        XCTAssertEqual(ObsidianRender.wikiTarget("  [[]]  "), "")
+    }
+    func testParticipantLinksAreSanitized() {
+        let m = ObsidianMeeting(plaudID: "f_2", title: "t", date: nil, durationMs: nil, summary: nil, notes: [],
+                                speakerLabels: ["Jean|Luc", "Acme/RH", "[[]]"], segments: [])
+        let head = ObsidianRender.noteHead(m, people: table, aliases: [], transcriptBase: "b", timeZone: paris)
+        XCTAssertTrue(head.contains("participants:\n  - \"[[JeanLuc]]\"\n  - \"[[Acme-RH]]\"\ntranscript:"), head)
+    }
+    func testTranscriptTrimsSpeakerLabels() {
+        let m = ObsidianMeeting(plaudID: "f_3", title: "t", date: nil, durationMs: nil, summary: nil, notes: [],
+                                speakerLabels: ["Rami B."],
+                                segments: [ObsidianSegment(startMs: 0, speaker: " Rami B. ", text: "a"),
+                                           ObsidianSegment(startMs: 1000, speaker: "Rami B.\n", text: "b"),
+                                           ObsidianSegment(startMs: 2000, speaker: "  ", text: "c")])
+        let t = ObsidianRender.transcript(m, people: table, meetingBase: "x")
+        XCTAssertTrue(t.contains("**[00:00] Rami** — a b\n\n**[00:02] ?** — c\n"), t)
+    }
 }

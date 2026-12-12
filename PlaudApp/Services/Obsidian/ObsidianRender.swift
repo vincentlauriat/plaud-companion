@@ -45,6 +45,24 @@ enum ObsidianRender {
         return t.isEmpty ? "Sans titre" : t
     }
 
+    private static let linkSyntax = CharacterSet(charactersIn: "|#^[]")
+
+    /// A page name usable inside `[[...]]`: link syntax (`| # ^ [ ]`) removed, `/` and `\\`
+    /// (folder separators) replaced by `-`, trimmed. May be empty.
+    static func wikiTarget(_ name: String) -> String {
+        let cleaned = String(String.UnicodeScalarView(flatten(name).unicodeScalars.compactMap { c -> Unicode.Scalar? in
+            if linkSyntax.contains(c) { return nil }
+            return c == "/" || c == "\\" ? "-" : c
+        }))
+        return flatten(cleaned).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Segment speaker labels are trimmed like participant labels; blank → unknown.
+    private static func speakerLabel(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
+    }
+
     static func baseName(title: String, date: Date?, timeZone: TimeZone) -> String {
         let day = date.map { format($0, "yyyy-MM-dd", timeZone) } ?? "0000-00-00"
         var clean = String(flatten(title).unicodeScalars.filter { !forbidden.contains($0) })
@@ -68,7 +86,9 @@ enum ObsidianRender {
         if let d = m.date { out += "date: \(format(d, "yyyy-MM-dd'T'HH:mm:ssxxx", timeZone))\n" }
         if !aliases.isEmpty { out += "aliases: [\(aliases.map(yaml).joined(separator: ", "))]\n" }
         if let ms = m.durationMs { out += "duration_min: \(Int((Double(ms) / 60000).rounded()))\n" }
+        var seen = Set<String>()
         let participants = people.participants(from: m.speakerLabels)
+            .map(wikiTarget).filter { !$0.isEmpty && seen.insert($0).inserted }
         if !participants.isEmpty {
             out += "participants:\n"
             for p in participants { out += "  - \(yaml("[[\(p)]]"))\n" }
@@ -103,12 +123,13 @@ enum ObsidianRender {
         var i = 0
         while i < m.segments.count {
             let first = m.segments[i]
+            let speaker = speakerLabel(first.speaker)
             var texts = [first.text]
             var j = i + 1
-            while j < m.segments.count, m.segments[j].speaker == first.speaker {
+            while j < m.segments.count, speakerLabel(m.segments[j].speaker) == speaker {
                 texts.append(m.segments[j].text); j += 1
             }
-            let name = first.speaker.map { people.displayName(for: $0) } ?? "?"
+            let name = speaker.map { people.displayName(for: $0) } ?? "?"
             paragraphs.append("**[\(timestamp(first.startMs))] \(name)** — \(texts.joined(separator: " "))")
             i = j
         }
