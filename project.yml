@@ -144,6 +144,7 @@ targets:
       - path: PlaudApp/Services/TokenChecks.swift
       - path: PlaudApp/Services/PlaudNoteLinks.swift
       - path: PlaudApp/Services/PlaudDate.swift
+      - path: PlaudApp/Services/Obsidian
     settings:
       base:
         SWIFT_VERSION: "5.9"
