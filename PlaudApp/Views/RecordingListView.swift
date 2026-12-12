@@ -46,7 +46,15 @@ struct RecordingListView: View {
                         Task { await vm.syncAll(settings: settings, scope: .all) }
                     } label: {
                         if vm.isSyncing {
-                            ProgressView().scaleEffect(0.65)
+                            HStack(spacing: 4) {
+                                ProgressView().scaleEffect(0.65)
+                                if vm.syncTotal > 0 {
+                                    Text("\(vm.syncDone)/\(vm.syncTotal)")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         } else {
                             Label(settings.t(settings.obsidianConfigured ? "sync_cmd" : "notion_sync"), systemImage: "arrow.triangle.2.circlepath")
                         }

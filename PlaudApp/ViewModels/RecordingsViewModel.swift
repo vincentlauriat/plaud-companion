@@ -282,15 +282,22 @@ final class RecordingsViewModel {
 
     /// Markdown brut d'une note (chemins d'images NON résolus, donc stables
     /// pour le hash de sync) : contenu inline ou téléchargé depuis `dataLink`.
-    private func rawNoteMarkdown(_ section: NoteSection) async -> String {
+    /// Lève une erreur si le téléchargement échoue.
+    private func rawNoteMarkdown(_ section: NoteSection) async throws -> String {
         if let inline = section.dataContent,
            !inline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return inline
         }
         if let link = section.dataLink, !link.isEmpty {
-            return (try? await PlaudAPI.shared.fetchNoteMarkdown(from: link)) ?? ""
+            return try await PlaudAPI.shared.fetchNoteMarkdown(from: link)
         }
         return ""
+    }
+
+    /// Vrai si le contenu de la note doit être téléchargé (pas de contenu inline).
+    private func needsDownload(_ section: NoteSection) -> Bool {
+        let inline = section.dataContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return inline.isEmpty && !(section.dataLink ?? "").isEmpty
     }
 
     // MARK: - Index des personnes
@@ -340,8 +347,15 @@ final class RecordingsViewModel {
     private struct AssembledRecording {
         let recording: Recording
         let detail: RecordingDetail?
+        /// Une note dont le téléchargement a échoué vaut "" (comportement Notion).
         let notes: [(section: NoteSection, markdown: String)]
+        /// Raison pour laquelle Obsidian ne doit pas toucher aux fichiers de cet enregistrement
+        /// (note indisponible) : une section vide effacerait le contenu déjà écrit.
+        let obsidianFailure: String?
     }
+
+    /// Obsidian est écrit par lots : progression visible et état persisté à chaque lot.
+    private static let obsidianChunkSize = 25
 
     func syncAll(settings: AppSettings, scope: SyncScope) async {
         guard !isSyncing, !recordings.isEmpty else { return }
@@ -371,59 +385,86 @@ final class RecordingsViewModel {
             isSyncing = false
             return
         }
-        syncTotal = targets.count
+        // Une étape par enregistrement pour l'assemblage (+ écriture Obsidian), une pour Notion.
+        syncTotal = targets.count * (toNotion ? 2 : 1)
 
-        // On privilégie un détail FRAIS : les notes distantes et les images sont servies par des
-        // URLs S3 pré-signées qui expirent — un cache disque pourrait contenir des liens morts.
-        // Repli sur le cache uniquement si le réseau échoue.
-        var assembled: [AssembledRecording] = []
-        for rec in targets {
-            let detail = try? await PlaudAPI.shared.getFile(id: rec.id)
-            let noteList: [NoteSection]
-            if let detail {
-                noteList = detail.noteList ?? []
-                await PlaudCache.shared.saveNotes(id: rec.id, notes: noteList)
-                cachedIds.insert(rec.id)
-            } else {
-                noteList = await PlaudCache.shared.loadNotes(id: rec.id) ?? []
+        // Obsidian d'abord (local, rapide), par lots ; Notion ensuite sur le contenu déjà assemblé.
+        var forNotion: [AssembledRecording] = []
+        #if os(macOS)
+        var obsidianReport: SyncReport?
+        #endif
+        for start in stride(from: 0, to: targets.count, by: Self.obsidianChunkSize) {
+            var batch: [AssembledRecording] = []
+            for rec in targets[start..<min(start + Self.obsidianChunkSize, targets.count)] {
+                batch.append(await assemble(rec))
+                syncDone += 1
             }
-            var resolved: [(section: NoteSection, markdown: String)] = []
-            for note in noteList {
-                // Les liens internes plaud:// n'ont pas de sens hors de l'app.
-                resolved.append((note, PlaudNoteLinks.forExport(await rawNoteMarkdown(note))))
+            #if os(macOS)
+            if toObsidian {
+                let report = await syncToObsidian(batch, settings: settings, scope: scope)
+                obsidianReport = obsidianReport.map { ObsidianSyncService.merge($0, report) } ?? report
             }
-            assembled.append(.init(recording: rec, detail: detail, notes: resolved))
+            #endif
+            if toNotion { forNotion += batch }
         }
+        #if os(macOS)
+        if let obsidianReport { syncReports.append(("Obsidian", obsidianReport)) }
+        #endif
 
         if toNotion {
-            let items = assembled.map { a in
+            let items = forNotion.map { a in
                 NotionSyncService.Item(recording: a.recording, notes: a.notes.map {
                     .init(title: $0.section.displayTitle, markdown: $0.markdown,
                           imageMap: $0.section.downloadLinkMap ?? [:])
                 })
             }
+            let offset = syncDone
             let report = await NotionSyncService.shared.sync(
                 items: items,
                 token: settings.notionToken,
                 databaseID: settings.notionDatabaseID
-            ) { done, total in
-                Task { @MainActor in
-                    self.syncDone = done
-                    self.syncTotal = total
-                }
+            ) { done, _ in
+                Task { @MainActor in self.syncDone = offset + done }
             }
             syncReports.append(("Notion", report))
         }
 
-        #if os(macOS)
-        if toObsidian {
-            let report = await syncToObsidian(assembled, settings: settings, scope: scope)
-            syncReports.append(("Obsidian", report))
-        }
-        #endif
-
         showSyncReport = true
         isSyncing = false
+    }
+
+    /// On privilégie un détail FRAIS : les notes distantes et les images sont servies par des
+    /// URLs S3 pré-signées qui expirent — un cache disque pourrait contenir des liens morts.
+    /// Repli sur le cache uniquement si le réseau échoue.
+    private func assemble(_ rec: Recording) async -> AssembledRecording {
+        let detail = try? await PlaudAPI.shared.getFile(id: rec.id)
+        let noteList: [NoteSection]
+        if let detail {
+            noteList = detail.noteList ?? []
+            await PlaudCache.shared.saveNotes(id: rec.id, notes: noteList)
+            cachedIds.insert(rec.id)
+        } else {
+            noteList = await PlaudCache.shared.loadNotes(id: rec.id) ?? []
+        }
+        var resolved: [(section: NoteSection, markdown: String)] = []
+        var failure: String?
+        for note in noteList {
+            var markdown = ""
+            do {
+                markdown = try await rawNoteMarkdown(note)
+                // Sans détail frais, le lien du cache est peut-être périmé : pas de réécriture Obsidian.
+                if detail == nil, needsDownload(note), failure == nil {
+                    failure = "\(rec.displayName) : « \(note.displayTitle) » indisponible (détail non chargé)"
+                }
+            } catch {
+                if failure == nil {
+                    failure = "\(rec.displayName) : « \(note.displayTitle) » indisponible (\(error.localizedDescription))"
+                }
+            }
+            // Les liens internes plaud:// n'ont pas de sens hors de l'app.
+            resolved.append((note, PlaudNoteLinks.forExport(markdown)))
+        }
+        return AssembledRecording(recording: rec, detail: detail, notes: resolved, obsidianFailure: failure)
     }
 
     #if os(macOS)
@@ -439,6 +480,11 @@ final class RecordingsViewModel {
         for a in assembled {
             let rec = a.recording
             if scope == .recent, !(await obsidianKeeps(rec)) { continue }
+            if let failure = a.obsidianFailure {
+                report.failed += 1
+                report.errors.append(failure)
+                continue
+            }
             let segments: [TranscriptSegment]
             do {
                 segments = try await transcriptSegments(for: a)
@@ -451,7 +497,7 @@ final class RecordingsViewModel {
             var summary: String?
             for n in a.notes {
                 let markdown = await localizingImages(n.markdown, in: n.section, recordingID: rec.id,
-                                                      attachments: attachments)
+                                                      attachments: attachments, vault: vault)
                 if n.section.dataType == "auto_sum_note" {
                     summary = markdown
                 } else {
@@ -476,20 +522,10 @@ final class RecordingsViewModel {
         }
 
         guard !meetings.isEmpty else { return report }
+        // La progression est comptée par enregistrement assemblé (le lot local s'écrit vite).
         let result = await ObsidianSyncService.shared.sync(
-            meetings: meetings, vault: vault, subfolder: subfolder
-        ) { done, total in
-            Task { @MainActor in
-                self.syncDone = done
-                self.syncTotal = total
-            }
-        }
-        report.created += result.created
-        report.updated += result.updated
-        report.skipped += result.skipped
-        report.failed += result.failed
-        report.errors += result.errors
-        return report
+            meetings: meetings, vault: vault, subfolder: subfolder, progress: { _, _ in })
+        return ObsidianSyncService.merge(report, result)
     }
 
     private struct TranscriptUnavailable: LocalizedError {
@@ -529,7 +565,7 @@ final class RecordingsViewModel {
     /// chemin Markdown par un lien Obsidian `![[fichier]]`. No-op si `downloadLinkMap` est vide ;
     /// une image qui échoue garde son lien d'origine.
     private func localizingImages(_ markdown: String, in section: NoteSection, recordingID: String,
-                                  attachments dir: URL?) async -> String {
+                                  attachments dir: URL?, vault: URL) async -> String {
         guard let map = section.downloadLinkMap, !map.isEmpty, let dir else { return markdown }
         var out = markdown
         for (path, link) in map {
@@ -540,12 +576,16 @@ final class RecordingsViewModel {
                 pattern: "!\\[[^\\]]*\\]\\(\\s*<?" + NSRegularExpression.escapedPattern(for: path) + ">?\\s*\\)"),
                   pattern.firstMatch(in: out, range: NSRange(out.startIndex..., in: out)) != nil
             else { continue }
-            do {
-                let (data, resp) = try await URLSession.shared.data(from: url)
-                if let http = resp as? HTTPURLResponse, http.statusCode != 200 { continue }
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try data.write(to: dir.appendingPathComponent(fileName), options: .atomic)
-            } catch { continue }
+            let target = dir.appendingPathComponent(fileName)
+            // Déjà présent (ou déchargé par iCloud) : pas de nouveau téléchargement.
+            if !FileManager.default.fileExists(atPath: target.path), !ObsidianVault.isEvicted(target) {
+                do {
+                    let (data, resp) = try await URLSession.shared.data(from: url)
+                    if let http = resp as? HTTPURLResponse, http.statusCode != 200 { continue }
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try ObsidianSyncService.writeInsideVault(data, to: target, vault: vault)
+                } catch { continue }
+            }
             out = pattern.stringByReplacingMatches(
                 in: out, range: NSRange(out.startIndex..., in: out),
                 withTemplate: NSRegularExpression.escapedTemplate(for: "![[\(fileName)]]"))
