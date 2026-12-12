@@ -43,7 +43,7 @@ struct RecordingListView: View {
             if settings.notionConfigured {
                 ToolbarItem(placement: .automatic) {
                     Button {
-                        Task { await vm.syncToNotion(settings: settings) }
+                        Task { await vm.syncAll(settings: settings, scope: .all) }
                     } label: {
                         if vm.isSyncing {
                             ProgressView().scaleEffect(0.65)

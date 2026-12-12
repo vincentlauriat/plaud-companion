@@ -6,6 +6,9 @@ import CryptoKit
 /// never touches text below `ObsidianRender.marker`, files whose content is unchanged, or `_personnes.md`
 /// once it exists.
 actor ObsidianSyncService {
+    /// Single shared instance: its internal serialization only works across callers if they share it.
+    static let shared = ObsidianSyncService(store: .shared)
+
     private let store: ObsidianSyncStore
     private let timeZone: TimeZone
     private let fm = FileManager.default

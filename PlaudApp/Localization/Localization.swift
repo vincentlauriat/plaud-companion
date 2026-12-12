@@ -79,12 +79,36 @@ final class AppSettings {
         !notionToken.isEmpty && !notionDatabaseID.isEmpty
     }
 
+    // MARK: Obsidian
+
+    /// Chemin du coffre Obsidian cible (dossier choisi par l'utilisateur).
+    var obsidianVaultPath: String {
+        didSet { UserDefaults.standard.set(obsidianVaultPath, forKey: "obsidianVaultPath") }
+    }
+    /// Sous-dossier du coffre où écrire les réunions.
+    var obsidianSubfolder: String {
+        didSet { UserDefaults.standard.set(obsidianSubfolder, forKey: "obsidianSubfolder") }
+    }
+    /// Synchroniser automatiquement après chaque rafraîchissement de la liste.
+    var obsidianAutoSync: Bool {
+        didSet { UserDefaults.standard.set(obsidianAutoSync, forKey: "obsidianAutoSync") }
+    }
+
+    var obsidianConfigured: Bool {
+        guard !obsidianVaultPath.isEmpty else { return false }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: obsidianVaultPath, isDirectory: &isDir) && isDir.boolValue
+    }
+
     init() {
         appearanceRaw = UserDefaults.standard.string(forKey: "appearance") ?? AppearanceMode.system.rawValue
         languageRaw = UserDefaults.standard.string(forKey: "language") ?? AppLanguage.system.rawValue
         notionDatabaseID = UserDefaults.standard.string(forKey: "notionDatabaseID") ?? ""
         notionToken = Keychain.get(account: "notion-token") ?? ""
         notionAutoSync = UserDefaults.standard.bool(forKey: "notionAutoSync")
+        obsidianVaultPath = UserDefaults.standard.string(forKey: "obsidianVaultPath") ?? ""
+        obsidianSubfolder = UserDefaults.standard.string(forKey: "obsidianSubfolder") ?? "Réunions"
+        obsidianAutoSync = UserDefaults.standard.bool(forKey: "obsidianAutoSync")
         AppLocale.identifier = localeIdentifier
     }
 
