@@ -63,8 +63,8 @@ actor ObsidianSyncService {
         let folder: URL
         let people: ObsidianPeople
         let index: ObsidianVault.Index
-        /// Evicted or unreadable Markdown files of unknown identity exist: one of them may be a
-        /// note we would duplicate, so no new note is created this pass.
+        /// Evicted or unreadable Plaud-named Markdown files of unknown identity exist: one of them
+        /// may be a note we would duplicate, so no new note is created this pass.
         let deferCreation: Bool
     }
 
@@ -133,6 +133,8 @@ actor ObsidianSyncService {
                     var entry = index[k.id] ?? (note: nil, transcript: nil)
                     if k.isNote { entry.note = entry.note ?? url } else { entry.transcript = entry.transcript ?? url }
                     index[k.id] = entry
+                } else if !Self.hasPlaudName(url) {
+                    continue  // other notes of the vault (personal, Karakeep…) never block creation
                 } else if evicted {
                     try? fm.startDownloadingUbiquitousItem(at: url)
                     unknownEvicted += 1
@@ -179,6 +181,15 @@ actor ObsidianSyncService {
             report.errors.insert(contentsOf: notices, at: 0)
         }
         return report
+    }
+
+    private static let plaudName = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2} — .+\.md$"#)
+
+    /// File names this app creates: `YYYY-MM-DD — <title>.md`, including ` (transcription)` and
+    /// ` (N)` variants. Only such unknown files can be one of our notes.
+    static func hasPlaudName(_ url: URL) -> Bool {
+        let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
+        return plaudName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
     }
 
     private static let evictedNotice = "note(s) iCloud en cours de téléchargement"

@@ -265,6 +265,13 @@ final class ObsidianSyncServiceTests: XCTestCase {
 
     private func names(_ dir: URL) throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: dir.path)) }
 
+    @discardableResult
+    private func write(_ url: URL, _ content: String) throws -> URL {
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
     /// (i) A state-known note offloaded by iCloud: skipped, nothing written, no `(2)`.
     func testDatalessStateNoteIsSkippedWithoutWrite() async throws {
         await sync([meeting()])
@@ -333,6 +340,38 @@ final class ObsidianSyncServiceTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
     }
 
+    /// Offloaded vault notes that do not carry the app's naming pattern never block creation.
+    func testUnknownDatalessForeignNoteDoesNotDeferCreation() async throws {
+        let ideas = try write(vault.appendingPathComponent("Idées.md"), "---\ntype: meeting\nplaud_id: \"f_1\"\n---\n")
+        let unreadable = try write(vault.appendingPathComponent("Karakeep/lien.md"), "x")
+        disk.evict(ideas)
+        disk.breakReads(unreadable)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.created, 1, "\(report.errors)")
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(disk.readsOfEvicted, [])
+    }
+
+    func testUnknownDatalessPlaudNamedFileDefersCreation() async throws {
+        let other = try write(vault.appendingPathComponent("Archive/2026-12-10 — X.md"), "x")
+        disk.evict(other)
+
+        let report = await sync([meeting()])
+        XCTAssertEqual(report.created, 0)
+        XCTAssertEqual(report.skipped, 1)
+        XCTAssertEqual(report.errors, [deferredNotice])
+        XCTAssertFalse(fm.fileExists(atPath: yearDir.path))
+    }
+
+    func testPlaudNamePattern() {
+        let ok = ["2026-12-10 — X.md", "2026-12-10 — X (transcription).md", "2026-12-10 — X (2).md",
+                  "2026-12-10 — X (2) (transcription).md"]
+        let no = ["Idées.md", "2026-12-10 - X.md", "2026-12-10 — X.txt", "x 2026-12-10 — X.md"]
+        for n in ok { XCTAssertTrue(ObsidianSyncService.hasPlaudName(URL(fileURLWithPath: "/v/\(n)")), n) }
+        for n in no { XCTAssertFalse(ObsidianSyncService.hasPlaudName(URL(fileURLWithPath: "/v/\(n)")), n) }
+    }
+
     /// (iii) An offloaded note whose path is in the state is identified from the state: it does not
     /// block other creations, is not re-merged while offloaded, and is never duplicated.
     func testDatalessNoteKnownByStateDoesNotBlockCreation() async throws {
@@ -388,8 +427,8 @@ final class ObsidianSyncServiceTests: XCTestCase {
         await sync([meeting()])
         let archive = vault.appendingPathComponent("Archive")
         try fm.createDirectory(at: archive, withIntermediateDirectories: true)
-        // Renamed on the move: FakeDisk keys eviction by file name.
-        let movedTranscript = archive.appendingPathComponent("Transcription point projet.md")
+        // Renamed on the move (FakeDisk keys eviction by file name), still Plaud-named.
+        let movedTranscript = archive.appendingPathComponent("2026-11-30 — Point projet (transcription) (2).md")
         try fm.moveItem(at: transcriptURL, to: movedTranscript)
         disk.evict(movedTranscript)
         await store.reset()
