@@ -147,6 +147,8 @@ targets:
       - path: PlaudApp/Services/Obsidian
       - path: PlaudApp/Services/NotionContent.swift
       - path: PlaudApp/Models/SyncReport.swift
+      - path: PlaudApp/Models/Recording.swift
+      - path: PlaudApp/Localization/AppLocale.swift
     settings:
       base:
         SWIFT_VERSION: "5.9"
