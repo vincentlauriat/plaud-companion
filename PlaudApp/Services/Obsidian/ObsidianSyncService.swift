@@ -319,15 +319,38 @@ actor ObsidianSyncService {
 
     /// The canonical path (symlinks resolved) must lie under the canonical vault root.
     private func ensureInside(_ url: URL, root: URL, allowRoot: Bool = false) throws {
-        guard let path = canonical(url)?.path,
-              path.hasPrefix(root.path + "/") || (allowRoot && path == root.path) else {
+        guard Self.isInside(url, root: root, allowRoot: allowRoot) else {
             throw SyncError.outsideVault(url.standardizedFileURL.path)
         }
     }
 
+    /// True when the canonical path of `url` lies under the canonical `root`.
+    static func isInside(_ url: URL, root: URL, allowRoot: Bool = false) -> Bool {
+        guard let path = canonicalURL(url)?.path else { return false }
+        return path.hasPrefix(root.path + "/") || (allowRoot && path == root.path)
+    }
+
+    /// A subfolder setting is usable when it is relative and has no `..` component.
+    static func isSafeSubfolder(_ subfolder: String) -> Bool {
+        !subfolder.hasPrefix("/") && !subfolder.hasPrefix("~")
+            && !subfolder.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+    }
+
+    /// The `_attachments` directory for a vault/subfolder, only when it lies inside the canonical
+    /// vault (symlinks and `..` resolved); nil otherwise.
+    static func attachmentsDirectory(vault: URL, subfolder: String) -> URL? {
+        guard isSafeSubfolder(subfolder), let root = canonicalURL(vault) else { return nil }
+        let dir = root.appendingPathComponent(subfolder, isDirectory: true)
+            .appendingPathComponent("_attachments", isDirectory: true)
+        guard isInside(dir, root: root), let real = canonicalURL(dir) else { return nil }
+        return real
+    }
+
+    private func canonical(_ url: URL) -> URL? { Self.canonicalURL(url) }
+
     /// `realpath` of the deepest existing ancestor, plus the not-yet-existing components.
     /// nil when a component cannot be resolved (e.g. a dangling symlink).
-    private func canonical(_ url: URL) -> URL? {
+    static func canonicalURL(_ url: URL) -> URL? {
         var existing = url.standardizedFileURL
         var rest: [String] = []
         var st = stat()

@@ -363,6 +363,10 @@ final class RecordingsViewModel {
         // Repli sur le cache uniquement si le réseau échoue.
         var assembled: [AssembledRecording] = []
         for rec in recordings {
+            #if os(macOS)
+            // Obsidian seul en synchro récente : pas d'appel réseau pour les réunions écartées.
+            if !toNotion, scope == .recent, !(await obsidianKeeps(rec)) { continue }
+            #endif
             let detail = try? await PlaudAPI.shared.getFile(id: rec.id)
             let noteList: [NoteSection]
             if let detail {
@@ -416,17 +420,14 @@ final class RecordingsViewModel {
                                 scope: SyncScope) async -> SyncReport {
         let vault = URL(fileURLWithPath: settings.obsidianVaultPath, isDirectory: true)
         let subfolder = settings.obsidianSubfolder
-        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
+        // Images are only written when the attachments folder is verified inside the vault.
+        let attachments = ObsidianSyncService.attachmentsDirectory(vault: vault, subfolder: subfolder)
 
         var report = SyncReport()
         var meetings: [ObsidianMeeting] = []
         for a in assembled {
             let rec = a.recording
-            if scope == .recent {
-                let isRecent = rec.date.map { $0 >= cutoff } ?? false
-                let isKnown = await ObsidianSyncStore.shared.record(for: rec.id) != nil
-                guard isRecent || !isKnown else { continue }
-            }
+            if scope == .recent, !(await obsidianKeeps(rec)) { continue }
             let segments: [TranscriptSegment]
             do {
                 segments = try await transcriptSegments(for: a)
@@ -439,7 +440,7 @@ final class RecordingsViewModel {
             var summary: String?
             for n in a.notes {
                 let markdown = await localizingImages(n.markdown, in: n.section, recordingID: rec.id,
-                                                      vault: vault, subfolder: subfolder)
+                                                      attachments: attachments)
                 if n.section.dataType == "auto_sum_note" {
                     summary = markdown
                 } else {
@@ -480,28 +481,45 @@ final class RecordingsViewModel {
         return report
     }
 
-    /// Transcription polie si disponible, sinon brute ; mise en cache disque (lue d'abord).
+    private struct TranscriptUnavailable: LocalizedError {
+        var errorDescription: String? { "transcription indisponible" }
+    }
+
+    /// Synchro récente (< 30 jours) ou réunion jamais synchronisée vers Obsidian.
+    private func obsidianKeeps(_ rec: Recording) async -> Bool {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
+        if let d = rec.date, d >= cutoff { return true }
+        return await ObsidianSyncStore.shared.record(for: rec.id) == nil
+    }
+
+    /// Transcription polie si disponible, sinon brute. Seule la version polie est mise en cache,
+    /// et le cache ne sert que pour les réunions de plus de 30 jours (les récentes peuvent encore
+    /// changer côté Plaud). Sans détail réseau, repli sur le cache s'il existe.
     private func transcriptSegments(for a: AssembledRecording) async throws -> [TranscriptSegment] {
         let id = a.recording.id
-        if let cached = await PlaudCache.shared.loadTranscript(id: id) { return cached }
-        guard let detail = a.detail else { throw URLError(.notConnectedToInternet) }
-        var segments = detail.transcriptSegments
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
+        let isOld = a.recording.date.map { $0 < cutoff } ?? false
+        if isOld, let cached = await PlaudCache.shared.loadTranscript(id: id) { return cached }
+        guard let detail = a.detail else {
+            if let cached = await PlaudCache.shared.loadTranscript(id: id) { return cached }
+            throw TranscriptUnavailable()
+        }
         if let url = detail.polishedTranscriptURL {
             let polished = try await PlaudAPI.shared.fetchPolished(from: url)
-            if !polished.isEmpty { segments = polished }
+            if !polished.isEmpty {
+                await PlaudCache.shared.saveTranscript(id: id, segments: polished)
+                return polished
+            }
         }
-        if !segments.isEmpty { await PlaudCache.shared.saveTranscript(id: id, segments: segments) }
-        return segments
+        return detail.transcriptSegments
     }
 
     /// Télécharge les images d'une note dans `<vault>/<subfolder>/_attachments/` et remplace leur
     /// chemin Markdown par un lien Obsidian `![[fichier]]`. No-op si `downloadLinkMap` est vide ;
     /// une image qui échoue garde son lien d'origine.
     private func localizingImages(_ markdown: String, in section: NoteSection, recordingID: String,
-                                  vault: URL, subfolder: String) async -> String {
-        guard let map = section.downloadLinkMap, !map.isEmpty else { return markdown }
-        let dir = vault.appendingPathComponent(subfolder, isDirectory: true)
-            .appendingPathComponent("_attachments", isDirectory: true)
+                                  attachments dir: URL?) async -> String {
+        guard let map = section.downloadLinkMap, !map.isEmpty, let dir else { return markdown }
         var out = markdown
         for (path, link) in map {
             let base = (path as NSString).lastPathComponent

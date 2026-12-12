@@ -95,7 +95,7 @@ final class AppSettings {
     }
 
     var obsidianConfigured: Bool {
-        guard !obsidianVaultPath.isEmpty else { return false }
+        guard !obsidianVaultPath.isEmpty, ObsidianSyncService.isSafeSubfolder(obsidianSubfolder) else { return false }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: obsidianVaultPath, isDirectory: &isDir) && isDir.boolValue
     }
