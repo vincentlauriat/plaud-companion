@@ -35,7 +35,7 @@ enum ObsidianRender {
     /// Control characters (< U+0020, U+007F) become spaces; with `collapse`, runs of spaces become one.
     private static func flatten(_ s: String, collapse: Bool = true) -> String {
         let mapped = String(String.UnicodeScalarView(s.unicodeScalars.map {
-            ($0.value < 0x20 || $0.value == 0x7F) ? " " : $0 }))
+            ($0.value < 0x20 || $0.value == 0x7F || $0.value == 0x85 || $0.value == 0x2028 || $0.value == 0x2029) ? " " : $0 }))
         guard collapse else { return mapped }
         return mapped.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
     }
@@ -48,12 +48,12 @@ enum ObsidianRender {
     static func baseName(title: String, date: Date?, timeZone: TimeZone) -> String {
         let day = date.map { format($0, "yyyy-MM-dd", timeZone) } ?? "0000-00-00"
         var clean = String(flatten(title).unicodeScalars.filter { !forbidden.contains($0) })
-        clean = flatten(clean).trimmingCharacters(in: .whitespaces)
+        clean = flatten(clean).trimmingCharacters(in: .whitespacesAndNewlines)
         if clean.isEmpty { clean = "Sans titre" }
         let full = "\(day) — \(clean)"
         var capped = String(full.prefix(120))
         while capped.utf8.count > 200 { capped.removeLast() }
-        return capped.trimmingCharacters(in: .whitespaces)
+        return capped.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func yaml(_ s: String) -> String {
@@ -84,11 +84,11 @@ enum ObsidianRender {
     static func merge(newHead: String, existing: String) -> String? {
         var from = existing.startIndex
         while let r = existing.range(of: marker, range: from..<existing.endIndex) {
-            let atStart = r.lowerBound == existing.startIndex || existing[existing.index(before: r.lowerBound)] == "\n"
+            let atStart = r.lowerBound == existing.startIndex || existing.unicodeScalars[..<r.lowerBound].last == "\n"
             let after = existing[r.upperBound...]
             if atStart && (after.isEmpty || after.hasPrefix("\n") || after.hasPrefix("\r\n")) {
                 var rest = after
-                if rest.hasPrefix("\r\n") { rest = rest.dropFirst(2) } else if rest.hasPrefix("\n") { rest = rest.dropFirst() }
+                if rest.hasPrefix("\r\n") || rest.hasPrefix("\n") { rest = rest.dropFirst() } // "\r\n" is one Character
                 return newHead + rest
             }
             from = r.upperBound

@@ -48,6 +48,8 @@ final class ObsidianRenderTests: XCTestCase {
         XCTAssertEqual(n, "2026-12-10 — a b c")
         let cjk = ObsidianRender.baseName(title: String(repeating: "会", count: 150), date: d, timeZone: paris)
         XCTAssertLessThanOrEqual(cjk.utf8.count, 200)
+        XCTAssertFalse(cjk.isEmpty)
+        XCTAssertTrue(("2026-12-10 — " + String(repeating: "会", count: 150)).hasPrefix(cjk))
     }
     func testHostileAliasAndHeadings() {
         let m = ObsidianMeeting(plaudID: "f\r1", title: "x\ny", date: nil, durationMs: nil, summary: nil,
@@ -72,5 +74,11 @@ final class ObsidianRenderTests: XCTestCase {
         let old = "text \(marker) inline\n\(marker)\nuser\n"
         XCTAssertEqual(ObsidianRender.merge(newHead: "H\(marker)\n", existing: old), "H\(marker)\nuser\n")
         XCTAssertNil(ObsidianRender.merge(newHead: "H", existing: "a \(marker) b"))
+    }
+    func testMergeCRLF() {
+        let user = "## Mes notes\r\n\r\nline\r\n"
+        let old = "head\r\n" + ObsidianRender.marker + "\r\n" + user
+        XCTAssertEqual(ObsidianRender.merge(newHead: "new\n" + ObsidianRender.marker + "\n", existing: old),
+                       "new\n" + ObsidianRender.marker + "\n" + user)
     }
 }
