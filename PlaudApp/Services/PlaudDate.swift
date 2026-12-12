@@ -3,6 +3,15 @@ import Foundation
 /// Parse les horodatages Plaud. Sans suffixe de fuseau (`2026-11-30T16:00:59.157000`),
 /// la valeur est en UTC.
 enum PlaudDate {
+    /// Créé une seule fois : `Recording.date` est lu des milliers de fois par rendu de la liste
+    /// (tri, regroupement), et instancier un formateur à chaque appel saturait le thread principal.
+    /// `ISO8601DateFormatter` est thread-safe et ses options ne changent jamais.
+    private static let formatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
     static func parse(_ s: String) -> Date? {
         var str = s.trimmingCharacters(in: .whitespaces)
         guard str.count >= 19 else { return nil }
@@ -35,8 +44,6 @@ enum PlaudDate {
             }
         }
 
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: str + (fraction.isEmpty ? ".000" : fraction) + zone)
+        return formatter.date(from: str + (fraction.isEmpty ? ".000" : fraction) + zone)
     }
 }
