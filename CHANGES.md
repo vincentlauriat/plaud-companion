@@ -749,3 +749,13 @@ Diagnostic (en plusieurs temps) :
 ### Decisions
 - Rendu Markdown via WebView plutôt que `AttributedString(markdown:)` : meilleur contrôle du style (titres colorés, blockquotes, listes imbriquées) et cohérence light/dark.
 - Transcription polie non mise en cache (URL S3 expire en 300 s, re-fetch à la demande).
+
+## 2026-12-12 / 2026-12-13 — branch feat/obsidian-sync (not merged)
+### Added
+- Obsidian destination: one meeting note + one transcript file per recording in `<vault>/Réunions/AAAA/`, `_personnes.md` speaker table (`moi:` line drops Vincent), `## Mes notes` preserved, re-adoption by `plaud_id`, iCloud dataless safety, chunked Obsidian-first sync with progress, settings section (macOS).
+### Fixed
+- Plaud timestamps parsed as UTC (`Recording.date` was nil for all 608 recordings).
+- Notion content hash uses the raw UTC date (no locale/time-zone re-push).
+- List rendering pinned the CPU during sync: dates parsed once at load, shared formatters.
+### Blocked
+- Real run: Plaud MCP 0.3.18 tokens (since 2026-12-07) are rejected by platform.plaud.ai (401); the token-file reader change was reverted.
