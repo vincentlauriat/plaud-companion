@@ -93,20 +93,18 @@ struct ContentView: View {
             }
         }
         .focusedSceneValue(\.recordingsVM, vm)
-        // Compte rendu de synchro Notion au niveau de la fenêtre : la synchro peut partir du menu
+        // Compte rendu de synchro (Notion, Obsidian) au niveau de la fenêtre : la synchro peut partir du menu
         // ou du raccourci quel que soit le mode de la barre latérale (réunions / personnes).
         .sensoryFeedback(trigger: vm.showSyncReport) { _, shown in
-            guard shown, let r = vm.syncReport else { return nil }
-            return r.failed > 0 ? .warning : .success
+            guard shown, !vm.syncReports.isEmpty else { return nil }
+            return vm.syncReports.contains { $0.report.failed > 0 } ? .warning : .success
         }
-        .alert(settings.t("notion_sync_done"), isPresented: $vm.showSyncReport) {
+        .alert(settings.t("sync_done"), isPresented: $vm.showSyncReport) {
             Button(settings.t("ok")) { vm.showSyncReport = false }
         } message: {
-            if let r = vm.syncReport {
-                Text(settings.notionSyncSummary(created: r.created, updated: r.updated,
-                                                skipped: r.skipped, failed: r.failed,
-                                                errors: r.errors))
-            }
+            Text(vm.syncReports.map { entry in
+                entry.destination + "\n" + settings.syncSummary(entry.report)
+            }.joined(separator: "\n\n"))
         }
         .task { await vm.loadRecordings() }
         // La bannière dépend de l'heure : on relit l'échéance à chaque retour au premier plan

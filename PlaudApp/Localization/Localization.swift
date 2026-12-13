@@ -39,12 +39,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
-/// Identifiant de locale courant, lu par les modèles (formatage de dates)
-/// sans dépendance directe à l'environnement SwiftUI.
-enum AppLocale {
-    static var identifier: String = "en_US"
-}
-
 // MARK: - Réglages observables
 
 @Observable
@@ -79,12 +73,41 @@ final class AppSettings {
         !notionToken.isEmpty && !notionDatabaseID.isEmpty
     }
 
+    // MARK: Obsidian
+
+    /// Chemin du coffre Obsidian cible (dossier choisi par l'utilisateur).
+    var obsidianVaultPath: String {
+        didSet { UserDefaults.standard.set(obsidianVaultPath, forKey: "obsidianVaultPath") }
+    }
+    /// Sous-dossier du coffre où écrire les réunions.
+    var obsidianSubfolder: String {
+        didSet { UserDefaults.standard.set(obsidianSubfolder, forKey: "obsidianSubfolder") }
+    }
+    /// Synchroniser automatiquement après chaque rafraîchissement de la liste.
+    var obsidianAutoSync: Bool {
+        didSet { UserDefaults.standard.set(obsidianAutoSync, forKey: "obsidianAutoSync") }
+    }
+
+    /// Sous-dossier sans espaces superflus ; vide = racine du coffre.
+    var obsidianSubfolderTrimmed: String {
+        obsidianSubfolder.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var obsidianConfigured: Bool {
+        guard !obsidianVaultPath.isEmpty, ObsidianSyncService.isSafeSubfolder(obsidianSubfolderTrimmed) else { return false }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: obsidianVaultPath, isDirectory: &isDir) && isDir.boolValue
+    }
+
     init() {
         appearanceRaw = UserDefaults.standard.string(forKey: "appearance") ?? AppearanceMode.system.rawValue
         languageRaw = UserDefaults.standard.string(forKey: "language") ?? AppLanguage.system.rawValue
         notionDatabaseID = UserDefaults.standard.string(forKey: "notionDatabaseID") ?? ""
         notionToken = Keychain.get(account: "notion-token") ?? ""
         notionAutoSync = UserDefaults.standard.bool(forKey: "notionAutoSync")
+        obsidianVaultPath = UserDefaults.standard.string(forKey: "obsidianVaultPath") ?? ""
+        obsidianSubfolder = UserDefaults.standard.string(forKey: "obsidianSubfolder") ?? "Réunions"
+        obsidianAutoSync = UserDefaults.standard.bool(forKey: "obsidianAutoSync")
         AppLocale.identifier = localeIdentifier
     }
 
@@ -125,12 +148,12 @@ final class AppSettings {
         return "\(n) \(unit)"
     }
 
-    /// Résumé lisible d'une passe de synchro Notion.
-    func notionSyncSummary(created: Int, updated: Int, skipped: Int, failed: Int, errors: [String]) -> String {
-        var line = "\(t("notion_created")) : \(created)   ·   \(t("notion_updated")) : \(updated)   ·   \(t("notion_skipped")) : \(skipped)"
-        if failed > 0 {
-            line += "   ·   \(t("notion_failed")) : \(failed)"
-            let detail = errors.prefix(5).joined(separator: "\n")
+    /// Résumé lisible d'une passe de synchro (Notion ou Obsidian).
+    func syncSummary(_ report: SyncReport) -> String {
+        var line = "\(t("notion_created")) : \(report.created)   ·   \(t("notion_updated")) : \(report.updated)   ·   \(t("notion_skipped")) : \(report.skipped)"
+        if report.failed > 0 {
+            line += "   ·   \(t("notion_failed")) : \(report.failed)"
+            let detail = report.errors.prefix(5).joined(separator: "\n")
             if !detail.isEmpty { line += "\n\n" + detail }
         }
         return line

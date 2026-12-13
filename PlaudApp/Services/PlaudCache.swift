@@ -10,6 +10,8 @@ actor PlaudCache {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         let notes = base.appendingPathComponent("notes")
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let transcripts = base.appendingPathComponent("transcripts")
+        try? FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
         return base
     }()
 
@@ -41,6 +43,19 @@ actor PlaudCache {
     func saveNotes(id: String, notes: [NoteSection]) {
         let url = cacheDir.appendingPathComponent("notes/\(id).json")
         try? JSONEncoder().encode(notes).write(to: url)
+    }
+
+    // MARK: Transcription par enregistrement
+
+    func loadTranscript(id: String) -> [TranscriptSegment]? {
+        let url = cacheDir.appendingPathComponent("transcripts/\(id).json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([TranscriptSegment].self, from: data)
+    }
+
+    func saveTranscript(id: String, segments: [TranscriptSegment]) {
+        let url = cacheDir.appendingPathComponent("transcripts/\(id).json")
+        try? JSONEncoder().encode(segments).write(to: url)
     }
 
     func isCached(id: String) -> Bool {
@@ -78,6 +93,9 @@ actor PlaudCache {
         try? FileManager.default.removeItem(
             at: cacheDir.appendingPathComponent("notes/\(id).json")
         )
+        try? FileManager.default.removeItem(
+            at: cacheDir.appendingPathComponent("transcripts/\(id).json")
+        )
     }
 
     func clearAll() {
@@ -85,5 +103,7 @@ actor PlaudCache {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         let notes = cacheDir.appendingPathComponent("notes")
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let transcripts = cacheDir.appendingPathComponent("transcripts")
+        try? FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
     }
 }

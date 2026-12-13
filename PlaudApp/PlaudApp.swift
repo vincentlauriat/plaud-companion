@@ -78,11 +78,11 @@ struct RecordingCommands: Commands {
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(vm?.selectedRecording == nil || vm?.isLoadingDetail == true)
 
-            if settings.notionConfigured {
+            if settings.notionConfigured || settings.obsidianConfigured {
                 Divider()
-                Button(settings.t("sync_notion_cmd")) {
+                Button(settings.t(settings.obsidianConfigured ? "sync_cmd" : "sync_notion_cmd")) {
                     guard let vm else { return }
-                    Task { await vm.syncToNotion(settings: settings) }
+                    Task { await vm.syncAll(settings: settings, scope: .all) }
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(vm == nil || vm?.isSyncing == true || vm?.isLoadingList == true)
